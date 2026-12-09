@@ -437,7 +437,6 @@
     .card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-left: 3.5px solid var(--border);
       border-radius: var(--radius);
       padding: 10px 10px 9px;
       display: flex;
@@ -447,16 +446,11 @@
       transition: border-color 0.14s ease, transform 0.12s ease;
     }
     .card:hover { border-color: var(--fg-soft); }
-    .card.b-decision { border-left-color: var(--red-solid); }
     .card.b-decision.escalated {
       background: linear-gradient(180deg, var(--red-bg) 0%, var(--card) 55%);
       border-color: var(--red-border);
-      border-left-color: var(--red-solid);
     }
-    .card.b-review { border-left-color: var(--amber-solid); }
-    .card.b-todo { border-left-color: var(--indigo-solid); }
-    .card.b-working { border-left-color: var(--emerald-solid); }
-    .card.b-archived { border-left-color: var(--fg-soft); opacity: 0.76; }
+    .card.b-archived { opacity: 0.76; }
 
     .card-top {
       display: flex;
