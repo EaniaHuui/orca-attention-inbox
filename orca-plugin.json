@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "attention-inbox",
   "name": "专注收件箱",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "统一聚合跨机器项目、Worktree、原生聊天、Bot 多会话与待拍板决策，提供防遗忘持久化验收队列与待办提醒。",
   "license": "MIT",
   "author": {

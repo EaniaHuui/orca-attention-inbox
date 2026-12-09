@@ -143,3 +143,43 @@ test('inbox.open resolves listed workspace identity key and calls workspace.open
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
+
+test('pinSidebar follows workspace switches even when workspaceId is omitted (e.g. Bot / folder workspace)', async () => {
+  let openCalls = 0
+  let clock = now
+  const mod = {
+    default: createWorkerActivator({
+      discover: async () => makeMockBundle(),
+      openSidebar: async () => {
+        openCalls += 1
+        return { ok: true }
+      },
+      now: () => clock,
+      disableBackgroundTimers: true
+    })
+  }
+  const worker = await mountWorker(mod)
+
+  // Initial context seeds lastContextSig without opening
+  await worker.emit('workspace.changed', {
+    context: { displayName: 'ProjectA', branch: 'main', terminals: [] }
+  })
+  assert.equal(openCalls, 0)
+
+  // Switch to another workspace/Bot without workspaceId -> triggers pin follow!
+  clock += 1000
+  await worker.emit('workspace.changed', {
+    context: { displayName: 'IntakeBot', branch: '', terminals: [] }
+  })
+  assert.equal(openCalls, 1)
+
+  // Turning pin off stops following
+  await worker.request('inbox.setPinSidebar', { pinned: false })
+  clock += 1000
+  await worker.emit('workspace.changed', {
+    context: { displayName: 'ProjectB', branch: 'dev', terminals: [] }
+  })
+  assert.equal(openCalls, 1)
+
+  await worker.deactivate()
+})

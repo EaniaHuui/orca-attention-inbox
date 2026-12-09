@@ -34,6 +34,7 @@ import type { DecisionAnswerInput } from './protocol'
 const STORAGE_KEY = 'attentionInbox.state.v1'
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let pinWatchTimer: ReturnType<typeof setInterval> | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let pinTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -44,7 +45,7 @@ export interface WorkerDeps {
   sendChat?: (sessionId: string, text: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openBotChat?: (botName: string, chatId: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   activateWorktree?: (selector: string, env?: string) => Promise<{ ok: boolean; error?: string }>
-  openSidebar?: () => Promise<void>
+  openSidebar?: () => Promise<{ ok: boolean; error?: string } | void>
   now?: () => number
   disableBackgroundTimers?: boolean
 }
@@ -152,8 +153,58 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       pinSidebar: settings.pinSidebar
     }
     let inFlightSync: Promise<InboxSnapshot> | null = null
-    let lastWorkspaceId: string | null = null
+    let lastContextSig: string | null = null
     let lastPinOpenAt = 0
+
+    function contextSignature(
+      ctx: { workspaceId?: string; displayName?: string; branch?: string } | null | undefined
+    ): string | null {
+      if (!ctx) return null
+      const sig = `${ctx.workspaceId ?? ''}|${ctx.displayName ?? ''}|${ctx.branch ?? ''}`
+      return sig === '||' ? null : sig
+    }
+
+    function triggerPinFollow(delayMs = 140): void {
+      if (!settings.pinSidebar) return
+      const nowTs = nowFn()
+      if (nowTs - lastPinOpenAt < 350) return
+      if (pinTimer) clearTimeout(pinTimer)
+      const run = () => {
+        pinTimer = null
+        lastPinOpenAt = nowFn()
+        void Promise.resolve(openSidebarFn())
+          .then((res) => {
+            if (res && typeof res === 'object' && 'ok' in res && !res.ok && res.error) {
+              orca.log(`pin openSidebar failed: ${res.error}`)
+            }
+          })
+          .catch((err) => {
+            orca.log(`pin openSidebar error: ${err instanceof Error ? err.message : String(err)}`)
+          })
+      }
+      if (delayMs <= 0 || deps.disableBackgroundTimers) {
+        run()
+      } else {
+        pinTimer = setTimeout(run, delayMs)
+      }
+    }
+
+    function handleObservedContext(
+      ctx: { workspaceId?: string; displayName?: string; branch?: string } | null | undefined
+    ): boolean {
+      const nextSig = contextSignature(ctx)
+      if (!nextSig) return false
+      if (lastContextSig === null) {
+        lastContextSig = nextSig
+        return false
+      }
+      if (nextSig !== lastContextSig) {
+        lastContextSig = nextSig
+        triggerPinFollow(140)
+        return true
+      }
+      return false
+    }
 
     function toStrictJson<T>(value: T): T {
       return JSON.parse(JSON.stringify(value)) as T
@@ -244,6 +295,24 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       pollTimer = setInterval(() => {
         void syncAll()
       }, settings.pollIntervalSec * 1000)
+
+      if (pinWatchTimer) {
+        clearInterval(pinWatchTimer)
+        pinWatchTimer = null
+      }
+      if (settings.pinSidebar) {
+        pinWatchTimer = setInterval(() => {
+          if (!settings.pinSidebar) return
+          void orca.host
+            .call('workspace.readContext')
+            .then((ctx) => {
+              if (handleObservedContext(ctx)) {
+                scheduleSync(600)
+              }
+            })
+            .catch(() => {})
+        }, 650)
+      }
     }
 
     function findItem(itemId: string): InboxItem | undefined {
@@ -317,6 +386,10 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
     async function finishOpenSuccess(
       item: InboxItem
     ): Promise<{ ok: true; snapshot?: InboxSnapshot }> {
+      // Keep right sidebar pinned on Attention Inbox after jumping to the target workspace
+      if (settings.pinSidebar) {
+        triggerPinFollow(120)
+      }
       // Default behavior: opening a normal `review` item counts as accepted/reviewed.
       // Items locked with `strictReview` stay in `review` until explicitly accepted.
       if (item.bucket === 'review' && !item.strictReview) {
@@ -544,6 +617,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       } catch {
         // ignore
       }
+      restartPollTimer()
       return await recomputeFromCache(null)
     }
 
@@ -599,22 +673,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
     orca.events.on('workspace.created', () => scheduleSync(600))
     orca.events.on('workspace.removed', () => scheduleSync(600))
     orca.events.on('workspace.changed', (payload) => {
-      const nextWsId = payload.context?.workspaceId ?? null
-      const switched = nextWsId !== null && nextWsId !== lastWorkspaceId
-      lastWorkspaceId = nextWsId
-
-      // Auto-pin: keep right sidebar on Attention Inbox whenever switching workspace/session
-      if (switched && settings.pinSidebar && !deps.disableBackgroundTimers) {
-        const nowTs = nowFn()
-        if (nowTs - lastPinOpenAt > 450) {
-          if (pinTimer) clearTimeout(pinTimer)
-          pinTimer = setTimeout(() => {
-            pinTimer = null
-            lastPinOpenAt = nowFn()
-            void openSidebarFn().catch(() => {})
-          }, 180)
-        }
-      }
+      handleObservedContext(payload.context)
       scheduleSync(500)
     })
 
@@ -640,6 +699,10 @@ export function deactivate(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
+  }
+  if (pinWatchTimer) {
+    clearInterval(pinWatchTimer)
+    pinWatchTimer = null
   }
   if (debounceTimer) {
     clearTimeout(debounceTimer)

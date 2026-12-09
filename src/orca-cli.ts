@@ -703,23 +703,24 @@ export async function openBotChatTab(
 
 let cachedPluginKey: string | null = null
 
-export async function openPluginSidebar(panelId: string): Promise<void> {
+export async function openPluginSidebar(panelId: string): Promise<{ ok: boolean; error?: string }> {
   if (!cachedPluginKey) {
     const listRes = await runOrcaJson<{
       plugins?: Array<{ pluginKey?: string; panels?: Array<{ id?: string }> }>
     }>(['plugin', 'list'], 8_000)
 
-    const match = listRes.result?.plugins?.find(
-      (p) =>
-        p.pluginKey?.endsWith('.attention-inbox') ||
-        p.panels?.some((panel) => panel.id === panelId)
-    )
+    const plugins = listRes.result?.plugins ?? []
+    const match =
+      plugins.find((p) => p.pluginKey?.toLowerCase().endsWith('.attention-inbox')) ??
+      plugins.find((p) => p.panels?.some((panel) => panel.id === panelId))
     cachedPluginKey = match?.pluginKey || 'local.attention-inbox'
   }
   const res = await runOrcaJson(['plugin', 'open', cachedPluginKey, '--panel', panelId], 8_000)
   if (!res.ok) {
     cachedPluginKey = null
+    return { ok: false, error: res.error }
   }
+  return { ok: true }
 }
 
 export async function activateRemoteWorktree(
