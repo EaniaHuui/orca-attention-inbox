@@ -1006,7 +1006,7 @@
       }
       if (item.escalated) pills.push('<span class="pill pill-danger">' + SVG.flame + '超时</span>');
       if (item.reminderDue) pills.push('<span class="pill pill-danger">' + SVG.clock + '到点</span>');
-      if (item.strictReview && item.bucket === 'review') pills.push('<span class="pill pill-warn">' + SVG.lock + '需手动验收</span>');
+      if (item.strictReview && item.bucket === 'review') pills.push('<span class="pill pill-warn">' + SVG.lock + '手动验收</span>');
       if (item.isBubbledSubagent) pills.push('<span class="pill pill-danger">子任务阻塞</span>');
       if (item.snoozedUntil && item.snoozedUntil > now) {
         pills.push('<span class="pill pill-warn">' + SVG.clock + esc(clockLabel(item.snoozedUntil)) + '</span>');
@@ -1073,14 +1073,15 @@
         leftBtns.push('<button class="btn ' + (replyOpen ? 'btn-primary' : '') + '" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
       }
       if (item.bucket === 'review') {
-        leftBtns.push(
-          '<button class="btn ' + (item.strictReview ? 'btn-warning' : 'btn-ghost') + '" data-act="' + (item.strictReview ? 'unlock' : 'lock') + '" data-id="' + esc(item.id) + '" title="' + (item.strictReview ? '已锁定：跳过去看不会自动消失，点击取消锁定' : '点击锁定为「需手动验收」：反复查看也不自动消失') + '">' +
-            (item.strictReview ? SVG.lock + '手动验收' : SVG.unlock + '锁住') +
-          '</button>'
-        );
-      }
-      if (item.bucket !== 'archived' && item.bucket !== 'working') {
-        leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + (item.sourceKind === 'custom-todo' ? '完成' : '验收') + '</button>');
+        if (item.strictReview) {
+          leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + '验收</button>');
+        } else {
+          leftBtns.push('<button class="btn btn-ghost" data-act="lock" data-id="' + esc(item.id) + '" title="开启后反复查看也不自动消失，需手动点验收">' + SVG.lock + '手动验收</button>');
+        }
+      } else if (item.bucket === 'decision') {
+        leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + '验收</button>');
+      } else if (item.bucket === 'todo') {
+        leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + '完成</button>');
       } else if (item.bucket === 'archived') {
         leftBtns.push('<button class="btn" data-act="restore" data-id="' + esc(item.id) + '">' + SVG.undo + '恢复</button>');
       }
@@ -1088,6 +1089,12 @@
       let moreHtml = '';
       if (moreOpen) {
         const trayBtns = [];
+        if (item.bucket === 'review' && !item.strictReview) {
+          trayBtns.push('<button class="btn" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + '标为已完成</button>');
+        }
+        if (item.bucket === 'review' && item.strictReview) {
+          trayBtns.push('<button class="btn" data-act="unlock" data-id="' + esc(item.id) + '">' + SVG.unlock + '取消手动验收</button>');
+        }
         if (item.bucket === 'review' || item.bucket === 'decision') trayBtns.push('<button class="btn" data-act="todo" data-id="' + esc(item.id) + '">' + SVG.pin + '转待办</button>');
         trayBtns.push('<button class="btn" data-act="toggle-note" data-id="' + esc(item.id) + '">' + SVG.note + '备忘</button>');
         if (item.sourceKind === 'custom-todo') trayBtns.push('<button class="btn btn-danger" data-act="delete-todo" data-id="' + esc(item.id) + '">' + SVG.trash + '删除</button>');
@@ -1401,7 +1408,8 @@
         }
         if (act === 'lock' || act === 'unlock') {
           state.snapshot = await orca.plugin.request('inbox.setState', { itemId: id, action: act });
-          setFeedback('accent', act === 'lock' ? '已设为「需手动验收」：反复查看也不自动消失' : '已恢复默认：跳转查看即自动验收');
+          state.moreOpen[id] = false;
+          setFeedback('accent', act === 'lock' ? '已设为「手动验收」：反复查看也不自动消失' : '已取消手动验收：跳转查看即自动完成');
           return;
         }
         if (act === 'toggle-more') { state.moreOpen[id] = !state.moreOpen[id]; render(); return; }
