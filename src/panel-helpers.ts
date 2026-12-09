@@ -27,29 +27,91 @@ export function formatClockLabel(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
 }
 
-export function shortPreview(text: string, maxLen = 140): string {
+export function shortPreview(text: string, maxLen = 100): string {
   const clean = text.replace(/\s+/g, ' ').trim()
   if (clean.length <= maxLen) return clean
   return `${clean.slice(0, maxLen - 1)}…`
 }
 
-export function formatBreadcrumb(item: InboxItem, showHost: boolean): string {
-  const parts: string[] = []
-  if (showHost || item.hostId !== 'local') {
-    parts.push(`[${item.hostName}]`)
+function isGenericTitle(item: InboxItem): boolean {
+  const t = (item.title || '').trim().toLowerCase()
+  if (!t || t === 'home' || t === 'home 主对话' || t === '未命名会话' || t === '未命名对话') {
+    return true
   }
+  if (item.botName && t === item.botName.toLowerCase()) return true
+  if (item.project && t === item.project.toLowerCase()) return true
+  return false
+}
+
+/**
+ * Produces a meaningful 1-line headline so generic "Home" / bot-name titles
+ * immediately tell you what the conversation is actually about.
+ */
+export function computeSmartHeadline(item: InboxItem): {
+  headline: string
+  usedAskedAsHeadline: boolean
+} {
+  if (!isGenericTitle(item)) {
+    return { headline: shortPreview(item.title, 54), usedAskedAsHeadline: false }
+  }
+  const asked = shortPreview(item.lastAsked, 54)
+  if (asked) {
+    return { headline: asked, usedAskedAsHeadline: true }
+  }
+  const firstMeaningful = item.lastSaid
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^(#{1,6}|>|[-*+]|\d+\.)\s*/, '')
+        .replace(/\*\*|__|`/g, '')
+        .trim()
+    )
+    .find((l) => l.length > 0)
+  if (firstMeaningful) {
+    return { headline: shortPreview(firstMeaningful, 54), usedAskedAsHeadline: false }
+  }
+  return { headline: shortPreview(item.title || item.project, 54), usedAskedAsHeadline: false }
+}
+
+/**
+ * Keeps Markdown structure (bold, headings, bullets, inline code) readable in a compact sidebar card.
+ */
+export function compactMarkdownPreview(raw: string, maxLines = 4, maxChars = 240): string {
+  if (!raw) return ''
+  const lines = raw.replace(/\r\n/g, '\n').trim().split('\n')
+  const kept: string[] = []
+  let chars = 0
+  let truncated = false
+
+  for (const line of lines) {
+    const clean = line.trimEnd()
+    if (!clean && kept.length > 0 && kept[kept.length - 1] === '') continue
+    if (kept.length >= maxLines || chars + clean.length > maxChars) {
+      truncated = true
+      const remain = Math.max(0, maxChars - chars)
+      if (kept.length < maxLines && remain > 18) {
+        kept.push(`${clean.slice(0, remain - 1)}…`)
+      }
+      break
+    }
+    kept.push(clean)
+    chars += clean.length + 1
+  }
+  const result = kept.join('\n').trim()
+  return truncated && !result.endsWith('…') ? `${result}\n…` : result
+}
+
+export function formatOwnerLabel(item: InboxItem): string {
   if (item.sourceKind === 'bot-chat' || item.sourceKind === 'bot-decision') {
-    parts.push(`Bot · ${item.botName || item.project}`)
-  } else if (item.sourceKind === 'custom-todo') {
-    parts.push(item.botName ? `Bot · ${item.botName}` : item.project || '个人待办')
-  } else {
-    const wt =
-      item.worktreeName && item.worktreeName !== item.project
-        ? `${item.project} / ${item.worktreeName}`
-        : item.project
-    parts.push(item.branch && !wt.includes(item.branch) ? `${wt} (${item.branch})` : wt)
+    return `Bot · ${item.botName || item.project}`
   }
-  return parts.join(' ')
+  if (item.sourceKind === 'custom-todo') {
+    return item.botName ? `Bot · ${item.botName}` : item.project || '个人待办'
+  }
+  if (item.worktreeName && item.worktreeName !== item.project) {
+    return `${item.project} / ${item.worktreeName}`
+  }
+  return item.project
 }
 
 export function filterInboxItems(

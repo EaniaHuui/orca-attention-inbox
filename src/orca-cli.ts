@@ -122,11 +122,38 @@ function normalizeAgentState(raw: unknown): AgentRunState {
   return 'idle'
 }
 
-function cleanText(raw: unknown, maxLen = 400): string {
+function cleanSingleLine(raw: unknown, maxLen = 220): string {
   if (typeof raw !== 'string') return ''
   const compact = raw.replace(/\s+/g, ' ').trim()
   if (compact.length <= maxLen) return compact
   return `${compact.slice(0, maxLen - 1)}…`
+}
+
+function cleanMarkdownPreview(raw: unknown, maxLines = 6, maxChars = 420): string {
+  if (typeof raw !== 'string') return ''
+  const normalized = raw.replace(/\r\n/g, '\n').trim()
+  if (!normalized) return ''
+  const rawLines = normalized.split('\n')
+  const kept: string[] = []
+  let chars = 0
+  let truncated = false
+  for (const line of rawLines) {
+    const trimmedEnd = line.trimEnd()
+    // Collapse consecutive blank lines
+    if (!trimmedEnd && kept.length > 0 && kept[kept.length - 1] === '') continue
+    if (kept.length >= maxLines || chars + trimmedEnd.length > maxChars) {
+      truncated = true
+      const remain = Math.max(0, maxChars - chars)
+      if (kept.length < maxLines && remain > 20) {
+        kept.push(`${trimmedEnd.slice(0, remain - 1)}…`)
+      }
+      break
+    }
+    kept.push(trimmedEnd)
+    chars += trimmedEnd.length + 1
+  }
+  const joined = kept.join('\n').trim()
+  return truncated && !joined.endsWith('…') ? `${joined}\n…` : joined
 }
 
 function extractQuestions(rawQuestion: unknown): {
@@ -356,10 +383,11 @@ async function discoverSingleRuntime(
           wt.displayName ||
           wt.repo ||
           '未命名会话',
-        prompt: cleanText(a.prompt, 260),
-        lastAssistantMessage: cleanText(
+        prompt: cleanSingleLine(a.prompt, 240),
+        lastAssistantMessage: cleanMarkdownPreview(
           a.lastAssistantMessage ?? extra?.lastAssistantMessage,
-          360
+          6,
+          420
         ),
         updatedAt,
         stateStartedAt
@@ -416,7 +444,7 @@ async function discoverSingleRuntime(
       sessionKind: ag.kind === 'terminal' ? 'terminal' : 'chat',
       title: ag.title || ag.workspace || '未命名会话',
       prompt: '',
-      lastAssistantMessage: cleanText(ag.lastAssistantMessage, 360),
+      lastAssistantMessage: cleanMarkdownPreview(ag.lastAssistantMessage, 6, 420),
       updatedAt: ag.updatedAt ?? Date.now(),
       stateStartedAt: ag.updatedAt ?? Date.now()
     })
@@ -458,8 +486,8 @@ async function discoverSingleRuntime(
           home: ch.home === true,
           closed: ch.closed === true,
           lastActivityAt: ch.lastActivityAt ?? 0,
-          lastAsked: cleanText(ch.lastAsked, 260),
-          lastSaid: cleanText(ch.lastSaid, 360)
+          lastAsked: cleanSingleLine(ch.lastAsked, 240),
+          lastSaid: cleanMarkdownPreview(ch.lastSaid, 6, 420)
         })
       }
 
@@ -479,7 +507,7 @@ async function discoverSingleRuntime(
           chatId: item.chat?.id || '',
           chatTitle: item.chat?.title || 'Home 主对话',
           eventId: q.eventId,
-          questionText: cleanText(q.text, 400),
+          questionText: cleanMarkdownPreview(q.text, 6, 420),
           questionContext: q.context,
           questions: q.questions,
           snoozedUntil: typeof item.snoozedUntil === 'number' ? item.snoozedUntil : null,

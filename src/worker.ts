@@ -19,6 +19,11 @@ import {
   normalizePersistedState,
   reconcileInbox
 } from './state-engine'
+import {
+  openUrlInBrowser,
+  startLocalWebServer,
+  type LocalWebServerHandle
+} from './web-server'
 import type {
   ActiveWorkspaceContext,
   CustomTodo,
@@ -28,11 +33,14 @@ import type {
   PluginSettings,
   RawDiscoveryBundle
 } from './types'
+import type { DecisionAnswerInput } from './protocol'
 
 const STORAGE_KEY = 'attentionInbox.state.v1'
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let pinTimer: ReturnType<typeof setTimeout> | null = null
+let activeWebServer: LocalWebServerHandle | null = null
 
 export interface WorkerDeps {
   discover?: (includePairedEnvironments: boolean) => Promise<RawDiscoveryBundle>
@@ -41,6 +49,7 @@ export interface WorkerDeps {
   sendChat?: (sessionId: string, text: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openBotChat?: (botName: string, chatId: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openSidebar?: () => Promise<void>
+  openBrowser?: (url: string) => Promise<void>
   now?: () => number
   disableBackgroundTimers?: boolean
 }
@@ -49,6 +58,12 @@ async function readSettings(orca: OrcaWorkerApi): Promise<PluginSettings> {
   try {
     const raw = await orca.settings.get()
     return {
+      pinSidebar:
+        typeof raw.pinSidebar === 'boolean' ? raw.pinSidebar : DEFAULT_SETTINGS.pinSidebar,
+      webPort:
+        typeof raw.webPort === 'number'
+          ? Math.max(1024, Math.min(65535, Math.round(raw.webPort)))
+          : DEFAULT_SETTINGS.webPort,
       pollIntervalSec:
         typeof raw.pollIntervalSec === 'number'
           ? Math.max(5, Math.min(300, Math.round(raw.pollIntervalSec)))
@@ -116,6 +131,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
   const sendChatFn = deps.sendChat ?? sendChatMessage
   const openBotChatFn = deps.openBotChat ?? openBotChatTab
   const openSidebarFn = deps.openSidebar ?? (() => openPluginSidebar('inbox'))
+  const openBrowserFn = deps.openBrowser ?? openUrlInBrowser
   const nowFn = deps.now ?? Date.now
 
   return async function activate(orca: OrcaWorkerApi): Promise<void> {
@@ -137,9 +153,13 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       items: [],
       counts: { decision: 0, review: 0, todo: 0, working: 0, archived: 0, escalated: 0, due: 0 },
       focusedWorkspace: null,
-      escalationMinutes: settings.escalationMinutes
+      escalationMinutes: settings.escalationMinutes,
+      pinSidebar: settings.pinSidebar,
+      webUrl: null
     }
     let inFlightSync: Promise<InboxSnapshot> | null = null
+    let lastWorkspaceId: string | null = null
+    let lastPinOpenAt = 0
 
     function toStrictJson<T>(value: T): T {
       return JSON.parse(JSON.stringify(value)) as T
@@ -173,6 +193,11 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       } catch {
         // Ignore when no panels are open
       }
+      try {
+        activeWebServer?.broadcast(clean)
+      } catch {
+        // Ignore web broadcast errors
+      }
     }
 
     async function recomputeFromCache(lastError: string | null = null): Promise<InboxSnapshot> {
@@ -183,7 +208,8 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         settings,
         focusedWorkspace: focused,
         now: nowFn(),
-        lastError
+        lastError,
+        webUrl: activeWebServer?.url ?? null
       })
       if (res.persistedChanged) {
         await savePersisted(res.persisted)
@@ -236,14 +262,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       return lastSnapshot.items.find((it) => it.id === itemId)
     }
 
-    // Panel RPC handlers
-    orca.panels.handle('inbox.snapshot', async (input) => {
-      if (input?.refresh || lastSnapshot.updatedAt === 0) {
-        return await syncAll()
-      }
-      return lastSnapshot
-    })
-
     async function resolveDesktopWorkspaceId(item: InboxItem): Promise<string | null> {
       if (!item.environmentSelector) return item.workspaceId
       try {
@@ -253,9 +271,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         const exact =
           candidates.find((w) => item.workspaceId && w.id === item.workspaceId) ??
           candidates.find(
-            (w) =>
-              item.botName &&
-              w.name.toLowerCase() === item.botName.toLowerCase()
+            (w) => item.botName && w.name.toLowerCase() === item.botName.toLowerCase()
           ) ??
           candidates.find(
             (w) =>
@@ -270,10 +286,9 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       }
     }
 
-    orca.panels.handle('inbox.open', async ({ itemId }) => {
+    async function handleOpenItem(itemId: string): Promise<{ ok: boolean; message?: string }> {
       const item = findItem(itemId)
       if (!item) return { ok: false, message: '未找到该条记录，可能已被清理' }
-
       try {
         const targetWorkspaceId = await resolveDesktopWorkspaceId(item)
 
@@ -306,9 +321,9 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : String(err) }
       }
-    })
+    }
 
-    orca.panels.handle('inbox.readFull', async ({ itemId }) => {
+    async function handleReadFull(itemId: string): Promise<{ content: string; source: string }> {
       const item = findItem(itemId)
       if (!item) return { content: '未找到该条记录', source: 'none' }
 
@@ -330,14 +345,17 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
 
       const fallback = [
         item.lastAsked ? `**你上次问**：${item.lastAsked}` : '',
-        item.lastSaid ? `**最新回复**：${item.lastSaid}` : '（暂无完整记录）'
+        item.lastSaid ? `**最新回复**：\n\n${item.lastSaid}` : '（暂无完整记录）'
       ]
         .filter(Boolean)
         .join('\n\n')
       return { content: fallback, source: 'summary' }
-    })
+    }
 
-    orca.panels.handle('inbox.reply', async ({ itemId, text }) => {
+    async function handleReply(
+      itemId: string,
+      text: string
+    ): Promise<{ ok: boolean; message?: string; snapshot?: InboxSnapshot }> {
       const trimmed = text.trim()
       if (!trimmed) return { ok: false, message: '回复内容不能为空' }
       const item = findItem(itemId)
@@ -356,7 +374,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         return { ok: false, message: '该条目暂不支持原地回复，请点击「直达」前往处理' }
       }
 
-      // Immediately mark as acknowledged using current activity timestamp so a fast new reply still enters review
       const next = applyUserAction(
         persisted,
         item,
@@ -367,9 +384,13 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       scheduleSync(1200)
       const snap = await recomputeFromCache(null)
       return { ok: true, snapshot: snap }
-    })
+    }
 
-    orca.panels.handle('inbox.decide', async ({ itemId, answers, comment }) => {
+    async function handleDecide(
+      itemId: string,
+      answers: DecisionAnswerInput[],
+      comment?: string
+    ): Promise<{ ok: boolean; message?: string; snapshot?: InboxSnapshot }> {
       const item = findItem(itemId)
       if (!item) return { ok: false, message: '未找到该决策事项' }
       const replyText = formatDecisionReplyText(answers, comment)
@@ -387,22 +408,36 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       scheduleSync(1500)
       const snap = await recomputeFromCache(null)
       return { ok: true, snapshot: snap }
-    })
+    }
 
-    orca.panels.handle('inbox.setState', async (input) => {
+    async function handleSetState(input: {
+      itemId: string
+      action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze'
+      snoozeUntil?: number
+      note?: string
+    }): Promise<InboxSnapshot> {
       const item = findItem(input.itemId)
       const next = applyUserAction(persisted, item, input, nowFn())
       await savePersisted(next)
       return await recomputeFromCache(null)
-    })
+    }
 
-    orca.panels.handle('inbox.setNote', async ({ itemId, note }) => {
+    async function handleSetNote(itemId: string, note: string): Promise<InboxSnapshot> {
       const next = applyItemNote(persisted, itemId, note.trim(), nowFn())
       await savePersisted(next)
       return await recomputeFromCache(null)
-    })
+    }
 
-    orca.panels.handle('inbox.todoAdd', async (input) => {
+    async function handleTodoAdd(input: {
+      title: string
+      note?: string
+      hostId?: string
+      hostName?: string
+      project?: string
+      workspaceId?: string | null
+      botName?: string | null
+      remindAt?: number | null
+    }): Promise<InboxSnapshot> {
       const title = input.title.trim()
       if (!title) return lastSnapshot
       const ts = nowFn()
@@ -427,8 +462,86 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       }
       await savePersisted(next)
       return await recomputeFromCache(null)
-    })
+    }
 
+    async function handleTodoDelete(todoId: string): Promise<InboxSnapshot> {
+      const cleanId = todoId.startsWith('todo:') ? todoId.slice('todo:'.length) : todoId
+      const next: PersistedState = {
+        ...persisted,
+        customTodos: persisted.customTodos.filter((t) => t.id !== cleanId)
+      }
+      await savePersisted(next)
+      return await recomputeFromCache(null)
+    }
+
+    async function handleSetPinSidebar(pinned: boolean): Promise<InboxSnapshot> {
+      settings = { ...settings, pinSidebar: pinned }
+      try {
+        await orca.settings.set('pinSidebar', pinned)
+      } catch {
+        // ignore
+      }
+      return await recomputeFromCache(null)
+    }
+
+    async function ensureWebServer(): Promise<string | null> {
+      if (deps.disableBackgroundTimers) return null
+      if (activeWebServer) return activeWebServer.url
+      try {
+        activeWebServer = await startLocalWebServer(settings.webPort, {
+          getSnapshot: async (refresh) =>
+            refresh || lastSnapshot.updatedAt === 0 ? syncAll() : lastSnapshot,
+          openItem: handleOpenItem,
+          readFull: handleReadFull,
+          reply: handleReply,
+          decide: handleDecide,
+          setState: handleSetState,
+          setNote: handleSetNote,
+          todoAdd: handleTodoAdd,
+          todoDelete: handleTodoDelete,
+          setPinSidebar: handleSetPinSidebar
+        })
+        orca.log(`local standalone dashboard listening at ${activeWebServer.url}`)
+        return activeWebServer.url
+      } catch (err) {
+        orca.log(`web server start failed: ${err instanceof Error ? err.message : String(err)}`)
+        return null
+      }
+    }
+
+    async function handleOpenWebWindow(): Promise<{ ok: boolean; url: string | null; message?: string }> {
+      const url = await ensureWebServer()
+      if (!url) {
+        return { ok: false, url: null, message: '独立看板服务启动失败' }
+      }
+      try {
+        await openBrowserFn(url)
+        return { ok: true, url }
+      } catch (err) {
+        return {
+          ok: false,
+          url,
+          message: `已启动看板 ${url}，但自动拉起浏览器失败：${err instanceof Error ? err.message : String(err)}`
+        }
+      }
+    }
+
+    // Panel RPC handlers
+    orca.panels.handle('inbox.snapshot', async (input) => {
+      if (input?.refresh || lastSnapshot.updatedAt === 0) {
+        return await syncAll()
+      }
+      return lastSnapshot
+    })
+    orca.panels.handle('inbox.open', ({ itemId }) => handleOpenItem(itemId))
+    orca.panels.handle('inbox.readFull', ({ itemId }) => handleReadFull(itemId))
+    orca.panels.handle('inbox.reply', ({ itemId, text }) => handleReply(itemId, text))
+    orca.panels.handle('inbox.decide', ({ itemId, answers, comment }) =>
+      handleDecide(itemId, answers, comment)
+    )
+    orca.panels.handle('inbox.setState', (input) => handleSetState(input))
+    orca.panels.handle('inbox.setNote', ({ itemId, note }) => handleSetNote(itemId, note))
+    orca.panels.handle('inbox.todoAdd', (input) => handleTodoAdd(input))
     orca.panels.handle('inbox.todoToggle', async ({ todoId, done }) => {
       const ts = nowFn()
       const cleanId = todoId.startsWith('todo:') ? todoId.slice('todo:'.length) : todoId
@@ -441,16 +554,9 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       await savePersisted(next)
       return await recomputeFromCache(null)
     })
-
-    orca.panels.handle('inbox.todoDelete', async ({ todoId }) => {
-      const cleanId = todoId.startsWith('todo:') ? todoId.slice('todo:'.length) : todoId
-      const next: PersistedState = {
-        ...persisted,
-        customTodos: persisted.customTodos.filter((t) => t.id !== cleanId)
-      }
-      await savePersisted(next)
-      return await recomputeFromCache(null)
-    })
+    orca.panels.handle('inbox.todoDelete', ({ todoId }) => handleTodoDelete(todoId))
+    orca.panels.handle('inbox.setPinSidebar', ({ pinned }) => handleSetPinSidebar(pinned))
+    orca.panels.handle('inbox.openWebWindow', () => handleOpenWebWindow())
 
     // Commands
     orca.commands.register('attentionInbox.open', async () => {
@@ -463,16 +569,39 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       return '已打开专注收件箱'
     })
 
+    orca.commands.register('attentionInbox.openWindow', async () => {
+      const res = await handleOpenWebWindow()
+      return res.ok ? `已在独立窗口打开：${res.url}` : res.message || '打开失败'
+    })
+
     orca.commands.register('attentionInbox.refresh', async () => {
       const snap = await syncAll()
       return `已刷新：待拍板 ${snap.counts.decision} · 待验收 ${snap.counts.review} · 待办 ${snap.counts.todo}`
     })
 
-    // Live Orca events trigger quick debounced refresh
+    // Live Orca events
     orca.events.on('agent.status.changed', () => scheduleSync(400))
     orca.events.on('workspace.created', () => scheduleSync(600))
     orca.events.on('workspace.removed', () => scheduleSync(600))
-    orca.events.on('workspace.changed', () => scheduleSync(500))
+    orca.events.on('workspace.changed', (payload) => {
+      const nextWsId = payload.context?.workspaceId ?? null
+      const switched = nextWsId !== null && nextWsId !== lastWorkspaceId
+      lastWorkspaceId = nextWsId
+
+      // Auto-pin: keep right sidebar on Attention Inbox whenever switching workspace/session
+      if (switched && settings.pinSidebar && !deps.disableBackgroundTimers) {
+        const nowTs = nowFn()
+        if (nowTs - lastPinOpenAt > 450) {
+          if (pinTimer) clearTimeout(pinTimer)
+          pinTimer = setTimeout(() => {
+            pinTimer = null
+            lastPinOpenAt = nowFn()
+            void openSidebarFn().catch(() => {})
+          }, 180)
+        }
+      }
+      scheduleSync(500)
+    })
 
     orca.settings.onDidChange(() => {
       void readSettings(orca).then((next) => {
@@ -482,10 +611,10 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       })
     })
 
-    // Initial sync + polling
     if (persisted.initializedAt === null) {
       persisted = createEmptyPersistedState()
     }
+    await ensureWebServer()
     void syncAll()
     restartPollTimer()
   }
@@ -493,7 +622,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
 
 export default createWorkerActivator()
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
@@ -501,5 +630,14 @@ export function deactivate(): void {
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
+  }
+  if (pinTimer) {
+    clearTimeout(pinTimer)
+    pinTimer = null
+  }
+  if (activeWebServer) {
+    const srv = activeWebServer
+    activeWebServer = null
+    await srv.close()
   }
 }

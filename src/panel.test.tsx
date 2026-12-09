@@ -12,6 +12,8 @@ function makeBusySnapshot(): InboxSnapshot {
     syncing: false,
     lastError: null,
     escalationMinutes: 30,
+    pinSidebar: true,
+    webUrl: 'http://127.0.0.1:47890',
     focusedWorkspace: {
       workspaceId: 'ws-demo-app',
       displayName: 'demo-app',
@@ -202,7 +204,15 @@ test('renders busy inbox queue, submits Bot decision, and adds a custom todo', a
       'inbox.todoAdd': (input: unknown) => {
         addedTitle = (input as { title: string }).title
         return snap
-      }
+      },
+      'inbox.setPinSidebar': (input: unknown) => ({
+        ...snap,
+        pinSidebar: (input as { pinned: boolean }).pinned
+      }),
+      'inbox.openWebWindow': () => ({
+        ok: true,
+        url: 'http://127.0.0.1:47890'
+      })
     }
   })
 
@@ -212,7 +222,8 @@ test('renders busy inbox queue, submits Bot decision, and adds a custom todo', a
   assert.ok(panel.find({ text: /待验收（1）/ }))
   assert.ok(panel.find({ text: /MCP 评论洞察接口扩展/ }))
   assert.ok(panel.find({ text: /本周复盘简报发布方向确认/ }))
-  assert.ok(panel.find({ text: /离线主机/ }))
+  // Generic Bot title "IntakeBot" is upgraded to smart headline from lastAsked
+  assert.ok(panel.find({ text: /不要固定2分钟/ }))
 
   // Submit recommended Bot decision directly in place
   await panel.press({ role: 'button', text: '一键批复' })
@@ -220,8 +231,12 @@ test('renders busy inbox queue, submits Bot decision, and adds a custom todo', a
   assert.deepEqual(panel.refusals, [])
   assert.equal(decidedItem, 'bot-decision:local:item-1')
 
-  // Open add-todo drawer and submit a new todo
-  await panel.press({ role: 'button', text: '记待办' })
+  // Toggle pin sidebar button
+  await panel.press({ role: 'button', text: '📌 已钉住' })
+  assert.ok(panel.find({ role: 'button', text: '📌 钉住' }))
+
+  // Open add-todo drawer via icon button and submit a new todo
+  await panel.press({ label: '记待办' })
   await panel.type({ label: '待办内容' }, '记得看服务器日志', { submit: true })
   assert.equal(addedTitle, '记得看服务器日志')
 

@@ -14,6 +14,8 @@ import type {
 } from './types'
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+  pinSidebar: true,
+  webPort: 47890,
   pollIntervalSec: 20,
   escalationMinutes: 30,
   notifyOnDecision: true,
@@ -183,6 +185,7 @@ export function reconcileInbox(params: {
   focusedWorkspace: ActiveWorkspaceContext | null
   now: number
   lastError?: string | null
+  webUrl?: string | null
 }): ReconcileResult {
   const { raw, settings, focusedWorkspace, now } = params
   const persisted: PersistedState = {
@@ -699,7 +702,9 @@ export function reconcileInbox(params: {
       items: sorted,
       counts,
       focusedWorkspace,
-      escalationMinutes: settings.escalationMinutes
+      escalationMinutes: settings.escalationMinutes,
+      pinSidebar: settings.pinSidebar,
+      webUrl: params.webUrl ?? null
     },
     persisted,
     persistedChanged,

@@ -30,10 +30,12 @@ import {
 } from 'orca'
 import {
   bucketMeta,
+  compactMarkdownPreview,
+  computeSmartHeadline,
   computeSnoozeTimestamp,
   filterInboxItems,
-  formatBreadcrumb,
   formatClockLabel,
+  formatOwnerLabel,
   groupItemsByOwner,
   shortPreview,
   type SourceFilter,
@@ -51,6 +53,7 @@ const viewModeAtom = atom<ViewMode>('viewMode', 'queue', { persist: 'plugin' })
 const sourceFilterAtom = atom<SourceFilter>('sourceFilter', 'all', { persist: 'plugin' })
 const hostFilterAtom = atom<string>('hostFilter', 'all', { persist: 'plugin' })
 const queryAtom = atom<string>('')
+const showFiltersAtom = atom<boolean>(false)
 
 // Quick-add custom todo form
 const showAddTodoAtom = atom<boolean>(false)
@@ -60,11 +63,11 @@ const todoLinkAtom = atom<string>('current')
 const todoRemindAtom = atom<string>('none')
 
 // Per-card transient UI states
+const moreOpenAtom = atom<Record<string, boolean>>({})
 const expandedFullAtom = atom<Record<string, { loading: boolean; content?: string; error?: string }>>({})
 const replyOpenAtom = atom<Record<string, boolean>>({})
 const replyDraftAtom = atom<Record<string, string>>({})
 const replyBusyAtom = atom<Record<string, boolean>>({})
-const snoozeOpenAtom = atom<Record<string, boolean>>({})
 const noteOpenAtom = atom<Record<string, boolean>>({})
 const noteDraftAtom = atom<Record<string, string>>({})
 const decisionSelectionAtom = atom<Record<string, Record<string, string[]>>>({})
@@ -84,6 +87,31 @@ async function refreshSnapshot(force = true): Promise<void> {
   } finally {
     set(loadingAtom, false)
     set(refreshingAtom, false)
+  }
+}
+
+async function handleTogglePin(): Promise<void> {
+  const current = read(snapshotAtom)?.pinSidebar ?? true
+  const next = await plugin.request('inbox.setPinSidebar', { pinned: !current })
+  set(snapshotAtom, next)
+  showFeedback(
+    'accent',
+    next.pinSidebar
+      ? '已开启钉住：切换会话时右侧栏自动保持在专注收件箱'
+      : '已取消钉住：切换会话后右侧栏自由跟随工作区'
+  )
+}
+
+async function handleOpenWebWindow(): Promise<void> {
+  try {
+    const res = await plugin.request('inbox.openWebWindow', {})
+    if (!res.ok) {
+      showFeedback('danger', res.message || '打开独立看板失败')
+    } else if (res.url) {
+      showFeedback('success', `已在独立窗口打开看板（${res.url}）`)
+    }
+  } catch (err) {
+    showFeedback('danger', `打开独立窗口失败：${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -134,7 +162,8 @@ async function handleSendReply(item: InboxItem): Promise<void> {
       if (res.snapshot) set(snapshotAtom, res.snapshot)
       update(replyDraftAtom, (p) => ({ ...p, [item.id]: '' }))
       update(replyOpenAtom, (p) => ({ ...p, [item.id]: false }))
-      showFeedback('success', `已回复「${item.title}」`)
+      update(moreOpenAtom, (p) => ({ ...p, [item.id]: false }))
+      showFeedback('success', `已回复「${computeSmartHeadline(item).headline}」`)
     }
   } catch (err) {
     showFeedback('danger', `回复失败：${err instanceof Error ? err.message : String(err)}`)
@@ -199,9 +228,7 @@ async function handleSetState(
     ...(snoozeUntil !== undefined ? { snoozeUntil } : {})
   })
   set(snapshotAtom, snap)
-  if (action === 'snooze') {
-    update(snoozeOpenAtom, (p) => ({ ...p, [item.id]: false }))
-  }
+  update(moreOpenAtom, (p) => ({ ...p, [item.id]: false }))
 }
 
 async function handleSaveNote(item: InboxItem): Promise<void> {
@@ -209,6 +236,7 @@ async function handleSaveNote(item: InboxItem): Promise<void> {
   const snap = await plugin.request('inbox.setNote', { itemId: item.id, note })
   set(snapshotAtom, snap)
   update(noteOpenAtom, (p) => ({ ...p, [item.id]: false }))
+  update(moreOpenAtom, (p) => ({ ...p, [item.id]: false }))
 }
 
 async function handleAddTodo(): Promise<void> {
@@ -266,7 +294,7 @@ function DecisionBlock(props: { item: InboxItem }) {
         if (q.multi) {
           return (
             <Stack key={q.prompt} gap="xs">
-              <Text size="xs" weight="semibold">
+              <Text size="xs" weight="semibold" tone="warning">
                 {q.prompt}
               </Text>
               {q.options.map((opt) => {
@@ -330,45 +358,58 @@ function DecisionBlock(props: { item: InboxItem }) {
 
 function InboxCard(props: { item: InboxItem; showHost: boolean }) {
   const { item, showHost } = props
+  const moreOpen = Boolean(read(moreOpenAtom)[item.id])
   const fullState = read(expandedFullAtom)[item.id]
   const replyOpen = Boolean(read(replyOpenAtom)[item.id])
   const replyDraft = read(replyDraftAtom)[item.id] ?? ''
   const replyBusy = Boolean(read(replyBusyAtom)[item.id])
-  const snoozeOpen = Boolean(read(snoozeOpenAtom)[item.id])
   const noteOpen = Boolean(read(noteOpenAtom)[item.id])
   const noteDraft = read(noteDraftAtom)[item.id] ?? item.note
   const now = Date.now()
 
-  const borderTone = item.escalated || item.reminderDue
-    ? 'danger'
-    : item.bucket === 'decision'
-      ? 'warning'
-      : true
+  const { headline, usedAskedAsHeadline } = computeSmartHeadline(item)
+  const ownerLabel = formatOwnerLabel(item)
+  const isBot = item.sourceKind === 'bot-chat' || item.sourceKind === 'bot-decision'
+  const showAskedLine = Boolean(item.lastAsked) && !usedAskedAsHeadline
+
+  const borderTone =
+    item.escalated || item.reminderDue
+      ? 'danger'
+      : item.bucket === 'decision'
+        ? 'warning'
+        : item.bucket === 'todo'
+          ? 'accent'
+          : true
 
   const canJump = Boolean(item.workspaceId || (item.botName && item.botChatId) || item.terminalId)
   const canReply =
     item.sourceKind !== 'custom-todo' &&
     Boolean(item.orcaSessionId || (item.sessionKind === 'terminal' && item.terminalId))
 
+  const previewMd = compactMarkdownPreview(item.lastSaid, 4, 240)
+
   return (
     <Box direction="column" gap="xs" padding="sm" border={borderTone} radius="md" background="card">
+      {/* Row 1: Color-coded source & urgency badges + relative time */}
       <Row justify="between" align="center" gap="xs" wrap>
         <Row gap="xs" align="center" wrap>
-          <Text size="xs" muted weight="medium">
-            {formatBreadcrumb(item, showHost)}
-          </Text>
-          {item.hostOffline ? <Badge tone="neutral">离线</Badge> : null}
+          <Badge tone={isBot ? 'accent' : item.sourceKind === 'custom-todo' ? 'accent' : 'neutral'}>
+            {ownerLabel}
+          </Badge>
+          {showHost || item.hostId !== 'local' ? (
+            <Badge tone="neutral">{item.hostName}</Badge>
+          ) : null}
           {item.escalated ? <Badge tone="danger">已超时</Badge> : null}
           {item.reminderDue ? <Badge tone="danger">提醒到点</Badge> : null}
           {item.isBubbledSubagent ? <Badge tone="danger">子任务阻塞</Badge> : null}
           {item.snoozedUntil && item.snoozedUntil > now ? (
-            <Badge tone="warning">延后至 {formatClockLabel(item.snoozedUntil)}</Badge>
+            <Badge tone="warning">⏰ {formatClockLabel(item.snoozedUntil)}</Badge>
           ) : null}
           {item.subagents.length > 0 ? (
-            <Badge tone="accent">
+            <Badge tone="neutral">
               {item.activeSubagentCount > 0
                 ? `等 ${item.activeSubagentCount}/${item.subagents.length} 子任务`
-                : `含 ${item.subagents.length} 子任务`}
+                : `${item.subagents.length} 子任务`}
             </Badge>
           ) : null}
         </Row>
@@ -381,34 +422,40 @@ function InboxCard(props: { item: InboxItem; showHost: boolean }) {
         ) : null}
       </Row>
 
-      <Text size="sm" weight="semibold" truncate>
-        {shortPreview(item.title, 72)}
+      {/* Row 2: Meaningful 1-line headline */}
+      <Text size="sm" weight="semibold">
+        {headline}
       </Text>
 
-      {item.lastAsked ? (
+      {/* Row 3: Distinct prompt context (only when not redundant with headline) */}
+      {showAskedLine ? (
         <Text size="xs" muted truncate>
-          你问：{shortPreview(item.lastAsked, 110)}
+          💬 问：{shortPreview(item.lastAsked, 82)}
         </Text>
       ) : null}
 
-      {item.lastSaid ? (
-        <Text size="xs">
-          回复：{shortPreview(item.lastSaid, 150)}
-        </Text>
-      ) : null}
-
+      {/* Personal memo highlight */}
       {item.note ? (
-        <Text size="xs" tone="accent">
+        <Text size="xs" tone="accent" weight="medium">
           📝 备忘：{item.note}
         </Text>
       ) : null}
 
+      {/* Row 4: Markdown-rendered reply preview */}
+      {previewMd && !fullState ? (
+        <Box direction="column" padding="xs" radius="sm" background="muted">
+          <Markdown content={previewMd} />
+        </Box>
+      ) : null}
+
+      {/* Structured Bot decision inline controls */}
       {item.sourceKind === 'bot-decision' && (item.decisionQuestions?.length ?? 0) > 0 ? (
         <DecisionBlock item={item} />
       ) : null}
 
+      {/* Full Markdown reply view */}
       {fullState ? (
-        <Box direction="column" gap="xs" padding="xs" border radius="sm" background="muted">
+        <Box direction="column" gap="xs" padding="xs" border="accent" radius="sm" background="muted">
           {fullState.loading ? (
             <Spinner label="正在加载完整回复..." />
           ) : fullState.error ? (
@@ -421,6 +468,7 @@ function InboxCard(props: { item: InboxItem; showHost: boolean }) {
         </Box>
       ) : null}
 
+      {/* Inline reply composer */}
       {replyOpen ? (
         <Stack gap="xs">
           <Textarea
@@ -447,12 +495,13 @@ function InboxCard(props: { item: InboxItem; showHost: boolean }) {
               disabled={replyBusy || !replyDraft.trim()}
               onPress={() => handleSendReply(item)}
             >
-              {replyBusy ? '发送中...' : '发送回复'}
+              {replyBusy ? '发送中...' : '发送'}
             </Button>
           </Row>
         </Stack>
       ) : null}
 
+      {/* Inline personal note editor */}
       {noteOpen ? (
         <Row gap="xs" align="center">
           <Input
@@ -466,140 +515,149 @@ function InboxCard(props: { item: InboxItem; showHost: boolean }) {
           <Button size="xs" tone="accent" onPress={() => handleSaveNote(item)}>
             保存
           </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            onPress={() => update(noteOpenAtom, (p) => ({ ...p, [item.id]: false }))}
-          >
-            取消
-          </Button>
         </Row>
       ) : null}
 
-      {snoozeOpen ? (
-        <Row gap="xs" wrap>
-          <Button
-            size="xs"
-            variant="outline"
-            onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('30m'))}
-          >
-            30分钟后
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('2h'))}
-          >
-            2小时后
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('tomorrow9'))}
-          >
-            明天 09:00
-          </Button>
-          {item.snoozedUntil ? (
-            <Button size="xs" variant="ghost" onPress={() => handleSetState(item, 'unsnooze')}>
-              取消延后
+      {/* Clean single-row primary actions (3 buttons max!) */}
+      <Row justify="between" align="center" gap="xs">
+        <Row gap="xs" align="center">
+          {canJump ? (
+            <Button
+              size="xs"
+              variant="solid"
+              tone="accent"
+              icon="open-external"
+              onPress={() => handleOpen(item)}
+            >
+              直达
+            </Button>
+          ) : null}
+
+          {item.bucket === 'decision' &&
+          canReply &&
+          (item.decisionQuestions?.length ?? 0) === 0 ? (
+            <Button
+              size="xs"
+              variant="outline"
+              tone="warning"
+              onPress={() => update(replyOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))}
+            >
+              回复
+            </Button>
+          ) : null}
+
+          {item.bucket !== 'archived' && item.bucket !== 'working' ? (
+            <Button
+              size="xs"
+              variant="outline"
+              tone="success"
+              icon="check"
+              onPress={() => handleSetState(item, 'archive')}
+            >
+              {item.sourceKind === 'custom-todo' ? '完成' : '验收'}
+            </Button>
+          ) : item.bucket === 'archived' ? (
+            <Button
+              size="xs"
+              variant="outline"
+              tone="accent"
+              onPress={() =>
+                handleSetState(item, item.sourceKind === 'custom-todo' ? 'todo' : 'review')
+              }
+            >
+              恢复
             </Button>
           ) : null}
         </Row>
-      ) : null}
-
-      <Row gap="xs" wrap align="center">
-        {canJump ? (
-          <Button size="xs" variant="solid" tone="accent" onPress={() => handleOpen(item)}>
-            直达
-          </Button>
-        ) : null}
-
-        {item.sourceKind !== 'custom-todo' ? (
-          <Button size="xs" variant="outline" onPress={() => handleToggleFull(item)}>
-            {fullState ? '收起全文' : '看全文'}
-          </Button>
-        ) : null}
-
-        {canReply ? (
-          <Button
-            size="xs"
-            variant="outline"
-            onPress={() =>
-              update(replyOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))
-            }
-          >
-            回复
-          </Button>
-        ) : null}
-
-        {item.bucket !== 'archived' && item.bucket !== 'working' ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            tone="success"
-            onPress={() => handleSetState(item, 'archive')}
-          >
-            {item.sourceKind === 'custom-todo' ? '完成' : '验收归档'}
-          </Button>
-        ) : null}
-
-        {item.bucket === 'archived' ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            tone="accent"
-            onPress={() =>
-              handleSetState(item, item.sourceKind === 'custom-todo' ? 'todo' : 'review')
-            }
-          >
-            恢复
-          </Button>
-        ) : null}
-
-        {item.bucket === 'review' || item.bucket === 'decision' ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            onPress={() => handleSetState(item, 'todo')}
-          >
-            转待办
-          </Button>
-        ) : null}
-
-        {item.bucket !== 'archived' && item.bucket !== 'working' ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            onPress={() =>
-              update(snoozeOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))
-            }
-          >
-            稍后提醒
-          </Button>
-        ) : null}
 
         <Button
           size="xs"
           variant="ghost"
-          onPress={() => {
-            update(noteDraftAtom, (p) => ({ ...p, [item.id]: item.note }))
-            update(noteOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))
-          }}
+          onPress={() => update(moreOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))}
         >
-          备忘
+          {moreOpen ? '收起 ▴' : '更多 ▾'}
         </Button>
-
-        {item.sourceKind === 'custom-todo' ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            tone="danger"
-            onPress={() => handleDeleteTodo(item)}
-          >
-            删除
-          </Button>
-        ) : null}
       </Row>
+
+      {/* Secondary actions drawer (only shown on demand) */}
+      {moreOpen ? (
+        <Box direction="column" gap="xs" padding="xs" border radius="sm" background="muted">
+          <Row gap="xs" wrap>
+            {item.sourceKind !== 'custom-todo' ? (
+              <Button size="xs" variant="outline" onPress={() => handleToggleFull(item)}>
+                {fullState ? '收起全文' : '看全文'}
+              </Button>
+            ) : null}
+
+            {canReply ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onPress={() => update(replyOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))}
+              >
+                原地回复
+              </Button>
+            ) : null}
+
+            {item.bucket === 'review' || item.bucket === 'decision' ? (
+              <Button size="xs" variant="outline" onPress={() => handleSetState(item, 'todo')}>
+                📌 转待办
+              </Button>
+            ) : null}
+
+            <Button
+              size="xs"
+              variant="outline"
+              onPress={() => {
+                update(noteDraftAtom, (p) => ({ ...p, [item.id]: item.note }))
+                update(noteOpenAtom, (p) => ({ ...p, [item.id]: !p[item.id] }))
+              }}
+            >
+              📝 备忘
+            </Button>
+
+            {item.sourceKind === 'custom-todo' ? (
+              <Button size="xs" variant="ghost" tone="danger" onPress={() => handleDeleteTodo(item)}>
+                删除
+              </Button>
+            ) : null}
+          </Row>
+
+          {item.bucket !== 'archived' && item.bucket !== 'working' ? (
+            <Row gap="xs" wrap align="center">
+              <Text size="xs" muted>
+                稍后提醒：
+              </Text>
+              <Button
+                size="xs"
+                variant="ghost"
+                onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('30m'))}
+              >
+                30m
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('2h'))}
+              >
+                2h
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onPress={() => handleSetState(item, 'snooze', computeSnoozeTimestamp('tomorrow9'))}
+              >
+                明早9点
+              </Button>
+              {item.snoozedUntil ? (
+                <Button size="xs" variant="ghost" onPress={() => handleSetState(item, 'unsnooze')}>
+                  取消
+                </Button>
+              ) : null}
+            </Row>
+          ) : null}
+        </Box>
+      ) : null}
     </Box>
   )
 }
@@ -614,11 +672,8 @@ function BucketSection(props: {
   if (items.length === 0) return null
   const meta = bucketMeta(bucket)
   return (
-    <Collapsible
-      title={`${meta.title}（${items.length}）`}
-      defaultOpen={defaultOpen}
-    >
-      <Stack gap="xs">
+    <Collapsible title={`${meta.title}（${items.length}）`} defaultOpen={defaultOpen}>
+      <Stack gap="sm">
         {items.map((item) => (
           <InboxCard key={item.id} item={item} showHost={showHost} />
         ))}
@@ -646,11 +701,14 @@ export default function Panel() {
   const sourceFilter = read(sourceFilterAtom)
   const hostFilter = read(hostFilterAtom)
   const query = read(queryAtom)
+  const showFilters = read(showFiltersAtom)
   const showAddTodo = read(showAddTodoAtom)
 
   const hosts = snap?.hosts ?? []
   const showHost = hosts.length > 1
   const offlineHosts = hosts.filter((h) => h.status === 'offline')
+  const pinned = snap?.pinSidebar ?? true
+
   const filtered = snap
     ? filterInboxItems(snap.items, { query, source: sourceFilter, hostId: hostFilter })
     : []
@@ -663,6 +721,7 @@ export default function Panel() {
   const archived = byBucket('archived')
   const groups = groupItemsByOwner(filtered)
 
+  const hasActiveFilter = sourceFilter !== 'all' || hostFilter !== 'all'
   const hostOptions = [
     { value: 'all', label: `全部机器（${hosts.length || 1}）` },
     ...hosts.map((h) => ({
@@ -673,18 +732,40 @@ export default function Panel() {
 
   return (
     <Stack gap="sm">
+      {/* Compact Header Toolbar */}
       <Row justify="between" align="center" gap="xs">
         <Heading level={2}>专注收件箱</Heading>
         <Row gap="xs" align="center">
           <Button
             size="xs"
-            variant={showAddTodo ? 'solid' : 'outline'}
-            tone="accent"
-            icon="add"
-            onPress={() => set(showAddTodoAtom, !showAddTodo)}
+            variant={pinned ? 'solid' : 'ghost'}
+            tone={pinned ? 'accent' : 'neutral'}
+            tooltip={
+              pinned
+                ? '已钉住：切换工作区时自动保持本面板（点此取消）'
+                : '点此开启：切换工作区时自动保持本面板'
+            }
+            onPress={() => handleTogglePin()}
           >
-            记待办
+            {pinned ? '📌 已钉住' : '📌 钉住'}
           </Button>
+          <IconButton
+            icon="open-external"
+            label="独立窗口"
+            tooltip="在独立浏览器窗口打开实时看板（彻底脱离右侧栏切换）"
+            size="xs"
+            variant="outline"
+            onPress={() => handleOpenWebWindow()}
+          />
+          <IconButton
+            icon="add"
+            label="记待办"
+            tooltip="随手记一条待办"
+            size="xs"
+            variant={showAddTodo ? 'solid' : 'ghost'}
+            tone="accent"
+            onPress={() => set(showAddTodoAtom, !showAddTodo)}
+          />
           <IconButton
             icon="refresh"
             label="立即刷新"
@@ -697,26 +778,34 @@ export default function Panel() {
         </Row>
       </Row>
 
+      {/* Summary Status Strip */}
       {snap ? (
         <Row gap="xs" wrap align="center">
-          <Badge tone={snap.counts.escalated > 0 ? 'danger' : snap.counts.decision > 0 ? 'warning' : 'neutral'}>
-            拍板 {snap.counts.decision}
+          <Badge
+            tone={
+              snap.counts.escalated > 0
+                ? 'danger'
+                : snap.counts.decision > 0
+                  ? 'warning'
+                  : 'neutral'
+            }
+          >
+            🔴 拍板 {snap.counts.decision}
           </Badge>
           <Badge tone={snap.counts.review > 0 ? 'warning' : 'neutral'}>
-            待验 {snap.counts.review}
+            🟡 待验 {snap.counts.review}
           </Badge>
           <Badge tone={snap.counts.due > 0 ? 'danger' : snap.counts.todo > 0 ? 'accent' : 'neutral'}>
-            待办 {snap.counts.todo}
+            📌 待办 {snap.counts.todo}
           </Badge>
-          <Badge tone="neutral">运行 {snap.counts.working}</Badge>
-          {snap.updatedAt > 0 ? <RelativeTime at={snap.updatedAt} muted /> : null}
+          <Badge tone="neutral">🔵 运行 {snap.counts.working}</Badge>
         </Row>
       ) : null}
 
       {feedback ? (
         <Callout tone={feedback.tone} title={feedback.text}>
           <Button size="xs" variant="ghost" onPress={() => set(feedbackAtom, null)}>
-            知道了
+            关闭
           </Button>
         </Callout>
       ) : null}
@@ -727,6 +816,7 @@ export default function Panel() {
         </Callout>
       ) : null}
 
+      {/* Quick-add custom todo form */}
       {showAddTodo ? (
         <Box direction="column" gap="xs" padding="sm" border="accent" radius="md" background="muted">
           <Text size="xs" weight="semibold">
@@ -792,44 +882,59 @@ export default function Panel() {
         </Box>
       ) : null}
 
-      <Stack gap="xs">
+      {/* Compact Search + Collapsible Filters */}
+      <Row gap="xs" align="center">
         <Input
           label="搜索"
           labelHidden
           type="search"
-          placeholder="搜项目、Worktree、Bot、机器、提问或回复..."
+          placeholder="搜项目、Bot、机器或内容..."
           value={query}
           onChange={(v) => set(queryAtom, v)}
         />
-        <Row gap="xs" wrap>
-          <Select
-            label="来源筛选"
-            labelHidden
-            value={sourceFilter}
-            options={[
-              { value: 'all', label: '全部来源' },
-              { value: 'projects', label: '仅项目 & Worktree' },
-              { value: 'bots', label: '仅 Bot & 决策' },
-              { value: 'todos', label: '仅我的待办' }
-            ]}
-            onChange={(v) => set(sourceFilterAtom, v as SourceFilter)}
-          />
-          {hosts.length > 1 ? (
+        <IconButton
+          icon="filter"
+          label="筛选"
+          tooltip="按来源或机器筛选"
+          size="xs"
+          variant={showFilters || hasActiveFilter ? 'solid' : 'ghost'}
+          tone={hasActiveFilter ? 'accent' : 'neutral'}
+          onPress={() => set(showFiltersAtom, !showFilters)}
+        />
+      </Row>
+
+      {showFilters ? (
+        <Stack gap="xs">
+          <Row gap="xs" wrap>
             <Select
-              label="机器筛选"
+              label="来源筛选"
               labelHidden
-              value={hostFilter}
-              options={hostOptions}
-              onChange={(v) => set(hostFilterAtom, v)}
+              value={sourceFilter}
+              options={[
+                { value: 'all', label: '全部来源' },
+                { value: 'projects', label: '仅项目 & Worktree' },
+                { value: 'bots', label: '仅 Bot & 决策' },
+                { value: 'todos', label: '仅我的待办' }
+              ]}
+              onChange={(v) => set(sourceFilterAtom, v as SourceFilter)}
             />
+            {hosts.length > 1 ? (
+              <Select
+                label="机器筛选"
+                labelHidden
+                value={hostFilter}
+                options={hostOptions}
+                onChange={(v) => set(hostFilterAtom, v)}
+              />
+            ) : null}
+          </Row>
+          {offlineHosts.length > 0 ? (
+            <Text size="xs" muted>
+              离线主机（已静默忽略）：{offlineHosts.map((h) => h.name).join('、')}
+            </Text>
           ) : null}
-        </Row>
-        {offlineHosts.length > 0 ? (
-          <Text size="xs" muted>
-            离线主机（已静默忽略）：{offlineHosts.map((h) => h.name).join('、')}
-          </Text>
-        ) : null}
-      </Stack>
+        </Stack>
+      ) : null}
 
       <Separator />
 
@@ -887,7 +992,7 @@ export default function Panel() {
                         description={summaryParts.join(' · ') || `${g.items.length} 条`}
                         defaultOpen={g.decisionCount > 0 || g.reviewCount > 0}
                       >
-                        <Stack gap="xs">
+                        <Stack gap="sm">
                           {g.items.map((item) => (
                             <InboxCard key={item.id} item={item} showHost={false} />
                           ))}

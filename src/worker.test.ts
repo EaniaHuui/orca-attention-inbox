@@ -84,6 +84,47 @@ test('worker answers snapshot, todo CRUD, inline reply, and archives cleanly wit
   assert.equal(sent[0]!.sessionId, 's1')
   assert.equal(sent[0]!.text, '再补一个边界 case')
 
+  // Toggle pin sidebar
+  const unpinned = await worker.request('inbox.setPinSidebar', { pinned: false })
+  assert.equal(unpinned.pinSidebar, false)
+
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test('standalone local web server serves HTML dashboard and live JSON snapshot', async () => {
+  const { startLocalWebServer } = await import('./web-server')
+  const { reconcileInbox, createEmptyPersistedState, DEFAULT_SETTINGS } = await import('./state-engine')
+  const reconciled = reconcileInbox({
+    raw: makeMockBundle(),
+    prevPersisted: createEmptyPersistedState(),
+    settings: DEFAULT_SETTINGS,
+    focusedWorkspace: null,
+    now
+  })
+  const srv = await startLocalWebServer(0, {
+    getSnapshot: async () => reconciled.snapshot,
+    openItem: async () => ({ ok: true }),
+    readFull: async () => ({ content: '# full', source: 'session' }),
+    reply: async () => ({ ok: true, snapshot: reconciled.snapshot }),
+    decide: async () => ({ ok: true, snapshot: reconciled.snapshot }),
+    setState: async () => reconciled.snapshot,
+    setNote: async () => reconciled.snapshot,
+    todoAdd: async () => reconciled.snapshot,
+    todoDelete: async () => reconciled.snapshot,
+    setPinSidebar: async () => reconciled.snapshot
+  })
+  try {
+    const htmlRes = await fetch(srv.url)
+    assert.equal(htmlRes.status, 200)
+    const html = await htmlRes.text()
+    assert.match(html, /专注收件箱 · 独立看板/)
+
+    const snapRes = await fetch(`${srv.url}/api/snapshot`)
+    assert.equal(snapRes.status, 200)
+    const snapJson = (await snapRes.json()) as { counts: { review: number } }
+    assert.equal(snapJson.counts.review, 1)
+  } finally {
+    await srv.close()
+  }
 })

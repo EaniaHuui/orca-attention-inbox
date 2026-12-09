@@ -122,6 +122,8 @@ export interface PersistedState {
 }
 
 export interface PluginSettings {
+  pinSidebar: boolean
+  webPort: number
   pollIntervalSec: number
   escalationMinutes: number
   notifyOnDecision: boolean
@@ -161,6 +163,8 @@ export interface InboxSnapshot {
   counts: InboxCounts
   focusedWorkspace: ActiveWorkspaceContext | null
   escalationMinutes: number
+  pinSidebar: boolean
+  webUrl: string | null
 }
 
 export interface RawWorkspaceAgent {
