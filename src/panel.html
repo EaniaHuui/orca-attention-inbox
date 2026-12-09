@@ -1,0 +1,1452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>专注收件箱</title>
+  <style>
+    :root {
+      --bg: var(--orca-background, #0f131a);
+      --card: var(--orca-card, #161b24);
+      --card-hover: var(--orca-accent, #1c2330);
+      --muted-bg: var(--orca-muted, rgba(148, 163, 184, 0.08));
+      --border: var(--orca-border, rgba(148, 163, 184, 0.18));
+      --fg: var(--orca-foreground, #e8edf5);
+      --fg-soft: var(--orca-muted-foreground, #94a3b8);
+      --radius: var(--orca-radius, 10px);
+      --font-sans: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif);
+      --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+
+      /* Rich semantic colors (dark default) */
+      --red: #fb7185;
+      --red-solid: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.14);
+      --red-border: rgba(244, 63, 94, 0.38);
+
+      --amber: #fbbf24;
+      --amber-solid: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --amber-border: rgba(245, 158, 11, 0.35);
+
+      --indigo: #818cf8;
+      --indigo-solid: #6366f1;
+      --indigo-bg: rgba(99, 102, 241, 0.16);
+      --indigo-border: rgba(99, 102, 241, 0.38);
+
+      --emerald: #34d399;
+      --emerald-solid: #10b981;
+      --emerald-bg: rgba(16, 185, 129, 0.14);
+      --emerald-border: rgba(16, 185, 129, 0.34);
+
+      --violet: #c084fc;
+      --violet-bg: rgba(168, 85, 247, 0.16);
+
+      --sky: #38bdf8;
+      --sky-bg: rgba(56, 189, 248, 0.15);
+
+      --teal: #2dd4bf;
+      --teal-bg: rgba(45, 212, 191, 0.14);
+
+      --code-bg: rgba(148, 163, 184, 0.15);
+      --shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    }
+
+    html.light {
+      --red: #e11d48;
+      --red-solid: #e11d48;
+      --red-bg: rgba(225, 29, 72, 0.09);
+      --red-border: rgba(225, 29, 72, 0.28);
+
+      --amber: #b45309;
+      --amber-solid: #d97706;
+      --amber-bg: rgba(217, 119, 6, 0.1);
+      --amber-border: rgba(217, 119, 6, 0.28);
+
+      --indigo: #4f46e5;
+      --indigo-solid: #4f46e5;
+      --indigo-bg: rgba(79, 70, 229, 0.1);
+      --indigo-border: rgba(79, 70, 229, 0.28);
+
+      --emerald: #047857;
+      --emerald-solid: #059669;
+      --emerald-bg: rgba(5, 150, 105, 0.1);
+      --emerald-border: rgba(5, 150, 105, 0.26);
+
+      --violet: #7c3aed;
+      --violet-bg: rgba(124, 58, 237, 0.1);
+
+      --sky: #0369a1;
+      --sky-bg: rgba(2, 132, 199, 0.1);
+
+      --teal: #0f766e;
+      --teal-bg: rgba(13, 148, 136, 0.1);
+
+      --code-bg: rgba(15, 23, 42, 0.07);
+      --shadow: 0 1px 4px rgba(15, 23, 42, 0.07);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    .wrap {
+      padding: 10px 10px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ico {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: -2px;
+    }
+    .ico-sm { width: 11px; height: 11px; vertical-align: -1.5px; }
+    .ico-lg { width: 15px; height: 15px; }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, var(--indigo-solid), var(--violet));
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(99, 102, 241, 0.35);
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: 7px;
+      padding: 4px 9px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--card-hover); border-color: var(--fg-soft); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-icon {
+      padding: 5px;
+      width: 26px;
+      height: 26px;
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--fg-soft);
+    }
+    .btn-ghost:hover { background: var(--muted-bg); color: var(--fg); border-color: transparent; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--indigo-solid), #4f46e5);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 1px 4px rgba(99, 102, 241, 0.3);
+    }
+    .btn-primary:hover { filter: brightness(1.08); border-color: transparent; }
+
+    .btn-success {
+      background: var(--emerald-bg);
+      border-color: var(--emerald-border);
+      color: var(--emerald);
+    }
+    .btn-success:hover { background: var(--emerald-solid); color: #fff; border-color: var(--emerald-solid); }
+
+    .btn-warning {
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+    .btn-warning:hover { background: var(--amber-solid); color: #fff; border-color: var(--amber-solid); }
+
+    .btn-danger {
+      background: var(--red-bg);
+      border-color: var(--red-border);
+      color: var(--red);
+    }
+    .btn-danger:hover { background: var(--red-solid); color: #fff; }
+
+    .btn-pin-on {
+      background: var(--indigo-bg);
+      border-color: var(--indigo-border);
+      color: var(--indigo);
+    }
+
+    /* 4-Cell Colored KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 6px 5px;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+      user-select: none;
+    }
+    .kpi:hover { transform: translateY(-1px); }
+    .kpi-num {
+      font-size: 16px;
+      font-weight: 800;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--fg-soft);
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+    }
+    .kpi.tone-red.has { background: var(--red-bg); border-color: var(--red-border); }
+    .kpi.tone-red.has .kpi-num, .kpi.tone-red.active .kpi-num { color: var(--red); }
+    .kpi.tone-amber.has { background: var(--amber-bg); border-color: var(--amber-border); }
+    .kpi.tone-amber.has .kpi-num, .kpi.tone-amber.active .kpi-num { color: var(--amber); }
+    .kpi.tone-indigo.has { background: var(--indigo-bg); border-color: var(--indigo-border); }
+    .kpi.tone-indigo.has .kpi-num, .kpi.tone-indigo.active .kpi-num { color: var(--indigo); }
+    .kpi.tone-emerald.has { background: var(--emerald-bg); border-color: var(--emerald-border); }
+    .kpi.tone-emerald.has .kpi-num, .kpi.tone-emerald.active .kpi-num { color: var(--emerald); }
+    .kpi.active { outline: 2px solid var(--indigo-solid); outline-offset: -1px; }
+
+    /* Segmented Tabs + Search */
+    .seg-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--muted-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      flex: 1;
+    }
+    .seg-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--fg-soft);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.14s ease;
+    }
+    .seg-btn.active {
+      background: var(--card);
+      color: var(--fg);
+      box-shadow: var(--shadow);
+    }
+
+    .search-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+    .search-box {
+      position: relative;
+      flex: 1;
+    }
+    .search-box .ico {
+      position: absolute;
+      left: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--fg-soft);
+      pointer-events: none;
+    }
+    input[type="search"], input[type="text"], select, textarea {
+      width: 100%;
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font: inherit;
+      font-size: 12px;
+      outline: none;
+      transition: border-color 0.14s;
+    }
+    input[type="search"] { padding-left: 26px; }
+    input:focus, select:focus, textarea:focus { border-color: var(--indigo-solid); }
+    textarea { resize: vertical; min-height: 54px; }
+
+    .filter-tray {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      padding: 7px;
+      background: var(--muted-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .offline-hint {
+      grid-column: 1 / -1;
+      font-size: 11px;
+      color: var(--fg-soft);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Quick-Add Todo Card */
+    .todo-form {
+      background: var(--card);
+      border: 1px solid var(--indigo-border);
+      border-radius: var(--radius);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      box-shadow: var(--shadow);
+    }
+    .todo-form-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--indigo);
+    }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+
+    /* Feedback Banner */
+    .banner {
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .banner.success { background: var(--emerald-bg); color: var(--emerald); border: 1px solid var(--emerald-border); }
+    .banner.danger { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+    .banner.accent { background: var(--indigo-bg); color: var(--indigo); border: 1px solid var(--indigo-border); }
+    .banner.warning { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
+
+    /* Sections */
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 3px 2px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .sec-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .sec-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 99px;
+      display: inline-block;
+    }
+    .sec-dot.decision { background: var(--red-solid); box-shadow: 0 0 8px var(--red-solid); }
+    .sec-dot.review { background: var(--amber-solid); }
+    .sec-dot.todo { background: var(--indigo-solid); }
+    .sec-dot.working { background: var(--emerald-solid); animation: pulse 1.8s infinite; }
+    .sec-dot.archived { background: var(--fg-soft); }
+    .sec-count {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--muted-bg);
+      color: var(--fg-soft);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.82); }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 3.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 10px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: var(--shadow);
+      transition: border-color 0.14s ease, transform 0.12s ease;
+    }
+    .card:hover { border-color: var(--fg-soft); }
+    .card.b-decision { border-left-color: var(--red-solid); }
+    .card.b-decision.escalated {
+      background: linear-gradient(180deg, var(--red-bg) 0%, var(--card) 55%);
+      border-color: var(--red-border);
+      border-left-color: var(--red-solid);
+    }
+    .card.b-review { border-left-color: var(--amber-solid); }
+    .card.b-todo { border-left-color: var(--indigo-solid); }
+    .card.b-working { border-left-color: var(--emerald-solid); }
+    .card.b-archived { border-left-color: var(--fg-soft); opacity: 0.76; }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1.5px 6px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.35;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pill-bot { background: var(--violet-bg); color: var(--violet); }
+    .pill-proj { background: var(--sky-bg); color: var(--sky); }
+    .pill-todo { background: var(--indigo-bg); color: var(--indigo); }
+    .pill-host { background: var(--teal-bg); color: var(--teal); }
+    .pill-danger { background: var(--red-bg); color: var(--red); }
+    .pill-warn { background: var(--amber-bg); color: var(--amber); }
+    .pill-muted { background: var(--muted-bg); color: var(--fg-soft); }
+
+    .time-tag {
+      font-size: 11px;
+      color: var(--fg-soft);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .time-tag.urgent { color: var(--red); font-weight: 700; }
+
+    .headline {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--fg);
+      line-height: 1.38;
+      word-break: break-word;
+    }
+
+    .asked-line {
+      font-size: 11.5px;
+      color: var(--fg-soft);
+      border-left: 2px solid var(--border);
+      padding-left: 7px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .memo-chip {
+      background: var(--indigo-bg);
+      color: var(--indigo);
+      border-radius: 6px;
+      padding: 4px 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Styled Markdown Preview Box */
+    .md-surface {
+      background: var(--muted-bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--fg);
+      overflow-wrap: anywhere;
+    }
+    .md-surface.full {
+      border-color: var(--indigo-border);
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .md-surface h1, .md-surface h2, .md-surface h3, .md-surface h4 {
+      margin: 5px 0 3px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--sky);
+    }
+    .md-surface h1:first-child, .md-surface h2:first-child, .md-surface h3:first-child, .md-surface p:first-child {
+      margin-top: 0;
+    }
+    .md-surface p { margin: 3px 0; }
+    .md-surface p:last-child, .md-surface ul:last-child { margin-bottom: 0; }
+    .md-surface ul {
+      margin: 3px 0;
+      padding-left: 16px;
+    }
+    .md-surface li { margin: 2px 0; }
+    .md-surface li::marker { color: var(--indigo); }
+    .md-surface strong { color: var(--fg); font-weight: 700; }
+    .md-surface code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: var(--code-bg);
+      color: var(--amber);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .md-surface pre {
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 6px;
+      padding: 6px 8px;
+      overflow-x: auto;
+      margin: 5px 0;
+    }
+    .md-surface pre code {
+      background: transparent;
+      color: var(--fg);
+      padding: 0;
+    }
+    .md-surface a { color: var(--sky); text-decoration: none; }
+    .md-surface a:hover { text-decoration: underline; }
+    .md-surface hr { border: none; border-top: 1px solid var(--border); margin: 6px 0; }
+
+    /* Bot Decision Box */
+    .decision-box {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      border-radius: 8px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dec-q {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--amber);
+    }
+    .dec-opt {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 12px;
+      cursor: pointer;
+      padding: 2px 0;
+    }
+    .dec-rec {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--amber);
+      background: rgba(245, 158, 11, 0.18);
+      padding: 0 5px;
+      border-radius: 4px;
+      margin-left: 4px;
+    }
+
+    /* Card Action Bar */
+    .card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      padding-top: 2px;
+    }
+    .card-actions-left {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .more-tray {
+      background: var(--muted-bg);
+      border: 1px dashed var(--border);
+      border-radius: 7px;
+      padding: 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .tray-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .tray-label {
+      font-size: 11px;
+      color: var(--fg-soft);
+      margin-right: 2px;
+    }
+    .inline-form {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+    }
+    .inline-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .empty-box {
+      text-align: center;
+      padding: 28px 14px;
+      background: var(--card);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--fg-soft);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .empty-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--emerald-bg);
+      color: var(--emerald);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .empty-title { font-size: 13px; font-weight: 700; color: var(--fg); }
+    .empty-desc { font-size: 11.5px; color: var(--fg-soft); }
+  </style>
+</head>
+<body>
+  <div id="root" class="wrap"></div>
+  <script>
+    'use strict';
+
+    const SVG = {
+      bell: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+      pin: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+      plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+      refresh: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+      search: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
+      filter: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+      bot: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>',
+      folder: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+      server: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/></svg>',
+      jump: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>',
+      check: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+      more: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+      clock: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+      chat: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+      doc: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg>',
+      note: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+      layers: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+      zap: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+      trash: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      flame: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>',
+      undo: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>'
+    };
+
+    const state = {
+      snapshot: null,
+      loading: true,
+      refreshing: false,
+      feedback: null,
+      viewMode: loadPref('viewMode', 'queue'),
+      sourceFilter: loadPref('sourceFilter', 'all'),
+      hostFilter: loadPref('hostFilter', 'all'),
+      bucketFocus: null, // clicking a KPI card filters to that bucket
+      query: '',
+      showFilters: false,
+      showAddTodo: false,
+      collapsed: { working: true, archived: true },
+      moreOpen: {},
+      fullMap: {},
+      replyOpen: {},
+      replyDraft: {},
+      replyBusy: {},
+      noteOpen: {},
+      noteDraft: {},
+      decPick: {},
+      decComment: {},
+      todoDraft: { title: '', note: '', link: 'current', remind: 'none' }
+    };
+
+    function loadPref(k, fallback) {
+      try { return localStorage.getItem('attentionInbox.' + k) || fallback; } catch { return fallback; }
+    }
+    function savePref(k, v) {
+      try { localStorage.setItem('attentionInbox.' + k, v); } catch {}
+    }
+
+    function esc(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function isGenericTitle(item) {
+      const t = (item.title || '').trim().toLowerCase();
+      if (!t || t === 'home' || t === 'home 主对话' || t === '未命名会话' || t === '未命名对话') return true;
+      if (item.botName && t === item.botName.toLowerCase()) return true;
+      if (item.project && t === item.project.toLowerCase()) return true;
+      return false;
+    }
+
+    function computeHeadline(item) {
+      if (!isGenericTitle(item)) {
+        const clean = item.title.replace(/\s+/g, ' ').trim();
+        return { text: clean.length > 52 ? clean.slice(0, 51) + '…' : clean, usedAsked: false };
+      }
+      const asked = (item.lastAsked || '').replace(/\s+/g, ' ').trim();
+      if (asked) {
+        return { text: asked.length > 52 ? asked.slice(0, 51) + '…' : asked, usedAsked: true };
+      }
+      const firstLine = (item.lastSaid || '')
+        .split('\n')
+        .map(l => l.replace(/^(#{1,6}|>|[-*+]|\d+\.)\s*/, '').replace(/\*\*|__|`/g, '').trim())
+        .find(Boolean);
+      if (firstLine) {
+        return { text: firstLine.length > 52 ? firstLine.slice(0, 51) + '…' : firstLine, usedAsked: false };
+      }
+      return { text: item.title || item.project || '未命名会话', usedAsked: false };
+    }
+
+    function compactMd(raw, maxLines, maxChars) {
+      if (!raw) return '';
+      const lines = raw.replace(/\r\n/g, '\n').trim().split('\n');
+      const kept = [];
+      let chars = 0;
+      let cut = false;
+      for (const line of lines) {
+        const c = line.trimEnd();
+        if (!c && kept.length > 0 && kept[kept.length - 1] === '') continue;
+        if (kept.length >= maxLines || chars + c.length > maxChars) {
+          cut = true;
+          const rem = Math.max(0, maxChars - chars);
+          if (kept.length < maxLines && rem > 18) kept.push(c.slice(0, rem - 1) + '…');
+          break;
+        }
+        kept.push(c);
+        chars += c.length + 1;
+      }
+      const joined = kept.join('\n').trim();
+      return cut && !joined.endsWith('…') ? joined + '\n…' : joined;
+    }
+
+    function renderMd(raw) {
+      if (!raw) return '';
+      const safe = esc(raw).replace(/\r\n/g, '\n');
+      const blocks = [];
+      let text = safe.replace(/```([\s\S]*?)```/g, (_, body) => {
+        const idx = blocks.length;
+        blocks.push('<pre><code>' + body.trim() + '</code></pre>');
+        return '@@CB_' + idx + '@@';
+      });
+      const inline = (line) => line
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" data-ext-url="$2">$1</a>');
+
+      const lines = text.split('\n');
+      const out = [];
+      let inList = false;
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          continue;
+        }
+        if (t === '---' || t === '***') {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push('<hr/>');
+          continue;
+        }
+        if (t.startsWith('@@CB_')) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push(t);
+          continue;
+        }
+        const hm = /^(#{1,4})\s+(.+)$/.exec(t);
+        if (hm) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push('<h3>' + inline(hm[2]) + '</h3>');
+          continue;
+        }
+        const lm = /^(?:[-*•]|\d+\.)\s+(.+)$/.exec(t);
+        if (lm) {
+          if (!inList) { out.push('<ul>'); inList = true; }
+          out.push('<li>' + inline(lm[1]) + '</li>');
+          continue;
+        }
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push('<p>' + inline(t) + '</p>');
+      }
+      if (inList) out.push('</ul>');
+      let html = out.join('');
+      blocks.forEach((b, i) => { html = html.replace('@@CB_' + i + '@@', b); });
+      return html;
+    }
+
+    function relTime(ts) {
+      if (!ts) return '';
+      const diff = Math.max(0, Date.now() - ts);
+      const min = Math.floor(diff / 60000);
+      if (min < 1) return '刚刚';
+      if (min < 60) return min + 'm前';
+      const h = Math.floor(min / 60);
+      if (h < 24) return h + 'h前';
+      return Math.floor(h / 24) + '天前';
+    }
+
+    function clockLabel(ts) {
+      const d = new Date(ts);
+      const pad = (n) => String(n).padStart(2, '0');
+      const now = new Date();
+      const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      if (d.toDateString() === now.toDateString()) return hm;
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm;
+    }
+
+    function snoozeTs(preset) {
+      const now = Date.now();
+      if (preset === '30m') return now + 30 * 60000;
+      if (preset === '2h') return now + 120 * 60000;
+      const d = new Date(now);
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+      return d.getTime();
+    }
+
+    function setFeedback(tone, text) {
+      state.feedback = { tone, text };
+      render();
+      clearTimeout(setFeedback._t);
+      setFeedback._t = setTimeout(() => {
+        state.feedback = null;
+        render();
+      }, 4000);
+    }
+
+    async function refresh(force) {
+      state.refreshing = true;
+      render();
+      try {
+        state.snapshot = await orca.plugin.request('inbox.snapshot', { refresh: !!force });
+      } catch (err) {
+        setFeedback('danger', '刷新失败：' + (err && err.message ? err.message : String(err)));
+      } finally {
+        state.loading = false;
+        state.refreshing = false;
+        render();
+      }
+    }
+
+    function getFilteredItems() {
+      const snap = state.snapshot;
+      if (!snap) return [];
+      const q = state.query.trim().toLowerCase();
+      return snap.items.filter((it) => {
+        if (state.bucketFocus && it.bucket !== state.bucketFocus) return false;
+        if (state.hostFilter !== 'all' && it.hostId !== state.hostFilter) return false;
+        if (state.sourceFilter === 'projects' && it.sourceKind !== 'workspace-agent') return false;
+        if (state.sourceFilter === 'bots' && it.sourceKind !== 'bot-chat' && it.sourceKind !== 'bot-decision') return false;
+        if (state.sourceFilter === 'todos' && it.bucket !== 'todo' && it.sourceKind !== 'custom-todo') return false;
+        if (!q) return true;
+        return [it.hostName, it.project, it.worktreeName || '', it.branch || '', it.botName || '', it.title, it.lastAsked, it.lastSaid, it.note]
+          .join(' ').toLowerCase().includes(q);
+      });
+    }
+
+    function renderCard(item, showHost) {
+      const hl = computeHeadline(item);
+      const showAsked = item.lastAsked && !hl.usedAsked;
+      const moreOpen = !!state.moreOpen[item.id];
+      const full = state.fullMap[item.id];
+      const replyOpen = !!state.replyOpen[item.id];
+      const replyBusy = !!state.replyBusy[item.id];
+      const noteOpen = !!state.noteOpen[item.id];
+      const now = Date.now();
+      const isBot = item.sourceKind === 'bot-chat' || item.sourceKind === 'bot-decision';
+      const canJump = !!(item.workspaceId || (item.botName && item.botChatId) || item.terminalId);
+      const canReply = item.sourceKind !== 'custom-todo' && !!(item.orcaSessionId || (item.sessionKind === 'terminal' && item.terminalId));
+
+      const pills = [];
+      if (isBot) {
+        pills.push('<span class="pill pill-bot">' + SVG.bot + esc(item.botName || item.project) + '</span>');
+      } else if (item.sourceKind === 'custom-todo') {
+        pills.push('<span class="pill pill-todo">' + SVG.pin + esc(item.project || '个人待办') + '</span>');
+      } else {
+        const proj = item.worktreeName && item.worktreeName !== item.project
+          ? item.project + ' / ' + item.worktreeName
+          : item.project;
+        pills.push('<span class="pill pill-proj">' + SVG.folder + esc(proj) + '</span>');
+      }
+      if (showHost || item.hostId !== 'local') {
+        pills.push('<span class="pill pill-host">' + SVG.server + esc(item.hostName) + '</span>');
+      }
+      if (item.escalated) pills.push('<span class="pill pill-danger">' + SVG.flame + '超时</span>');
+      if (item.reminderDue) pills.push('<span class="pill pill-danger">' + SVG.clock + '到点</span>');
+      if (item.isBubbledSubagent) pills.push('<span class="pill pill-danger">子任务阻塞</span>');
+      if (item.snoozedUntil && item.snoozedUntil > now) {
+        pills.push('<span class="pill pill-warn">' + SVG.clock + esc(clockLabel(item.snoozedUntil)) + '</span>');
+      }
+      if (item.subagents && item.subagents.length > 0) {
+        const subText = item.activeSubagentCount > 0
+          ? '等 ' + item.activeSubagentCount + '/' + item.subagents.length + ' 子任务'
+          : item.subagents.length + ' 子任务';
+        pills.push('<span class="pill pill-muted">' + subText + '</span>');
+      }
+
+      const previewMd = !full ? compactMd(item.lastSaid, 4, 240) : '';
+
+      let decisionHtml = '';
+      if (item.sourceKind === 'bot-decision' && item.decisionQuestions && item.decisionQuestions.length > 0) {
+        const picks = state.decPick[item.id] || {};
+        decisionHtml = '<div class="decision-box">' + item.decisionQuestions.map((q) => {
+          const rec = q.options.find(o => o.recommended);
+          const cur = picks[q.prompt] || (rec ? [rec.label] : []);
+          const opts = q.options.map((o) => {
+            const checked = cur.includes(o.label) ? 'checked' : '';
+            const type = q.multi ? 'checkbox' : 'radio';
+            return '<label class="dec-opt"><input type="' + type + '" name="dq-' + esc(item.id + '-' + q.prompt) + '" ' + checked +
+              ' data-dec-id="' + esc(item.id) + '" data-dec-q="' + esc(q.prompt) + '" data-dec-opt="' + esc(o.label) + '" data-dec-multi="' + (q.multi ? '1' : '0') + '" />' +
+              '<span><strong>' + esc(o.label) + '</strong>' + (o.recommended ? '<span class="dec-rec">★ 推荐</span>' : '') + (o.detail ? '<div style="font-size:11px;color:var(--fg-soft)">' + esc(o.detail) + '</div>' : '') + '</span></label>';
+          }).join('');
+          return '<div class="dec-q">' + esc(q.prompt) + '</div>' + opts;
+        }).join('') +
+        '<div class="inline-row"><input type="text" placeholder="可选：补充批复意见..." value="' + esc(state.decComment[item.id] || '') + '" data-dec-comment="' + esc(item.id) + '" />' +
+        '<button class="btn btn-warning" data-act="decide" data-id="' + esc(item.id) + '"' + (replyBusy ? ' disabled' : '') + '>' + SVG.check + (replyBusy ? '提交中' : '批复') + '</button></div></div>';
+      }
+
+      const fullHtml = full
+        ? '<div class="md-surface full">' + (full.loading ? '正在加载完整回复…' : renderMd(full.content || '')) + '</div>'
+        : '';
+
+      const replyHtml = replyOpen
+        ? '<div class="inline-form"><textarea rows="2" placeholder="直接发送回复，发出后自动切回进行中..." data-reply-id="' + esc(item.id) + '">' + esc(state.replyDraft[item.id] || '') + '</textarea>' +
+          '<div class="inline-row" style="justify-content:flex-end"><button class="btn btn-ghost" data-act="toggle-reply" data-id="' + esc(item.id) + '">取消</button>' +
+          '<button class="btn btn-primary" data-act="send-reply" data-id="' + esc(item.id) + '"' + (replyBusy ? ' disabled' : '') + '>' + (replyBusy ? '发送中...' : '发送') + '</button></div></div>'
+        : '';
+
+      const noteHtml = noteOpen
+        ? '<div class="inline-form"><div class="inline-row"><input type="text" placeholder="写一句备忘（例如：等接口部署完再验）" value="' + esc(state.noteDraft[item.id] ?? item.note) + '" data-note-id="' + esc(item.id) + '" />' +
+          '<button class="btn btn-primary" data-act="save-note" data-id="' + esc(item.id) + '">保存</button></div></div>'
+        : '';
+
+      const leftBtns = [];
+      if (canJump) leftBtns.push('<button class="btn btn-primary" data-act="open" data-id="' + esc(item.id) + '">' + SVG.jump + '直达</button>');
+      if (item.bucket === 'decision' && canReply && (!item.decisionQuestions || item.decisionQuestions.length === 0)) {
+        leftBtns.push('<button class="btn btn-warning" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
+      }
+      if (item.bucket !== 'archived' && item.bucket !== 'working') {
+        leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + (item.sourceKind === 'custom-todo' ? '完成' : '验收') + '</button>');
+      } else if (item.bucket === 'archived') {
+        leftBtns.push('<button class="btn" data-act="restore" data-id="' + esc(item.id) + '">' + SVG.undo + '恢复</button>');
+      }
+
+      let moreHtml = '';
+      if (moreOpen) {
+        const trayBtns = [];
+        if (item.sourceKind !== 'custom-todo') trayBtns.push('<button class="btn" data-act="full" data-id="' + esc(item.id) + '">' + SVG.doc + (full ? '收起全文' : '看全文') + '</button>');
+        if (canReply) trayBtns.push('<button class="btn" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
+        if (item.bucket === 'review' || item.bucket === 'decision') trayBtns.push('<button class="btn" data-act="todo" data-id="' + esc(item.id) + '">' + SVG.pin + '转待办</button>');
+        trayBtns.push('<button class="btn" data-act="toggle-note" data-id="' + esc(item.id) + '">' + SVG.note + '备忘</button>');
+        if (item.sourceKind === 'custom-todo') trayBtns.push('<button class="btn btn-danger" data-act="delete-todo" data-id="' + esc(item.id) + '">' + SVG.trash + '删除</button>');
+
+        const snoozeRow = (item.bucket !== 'archived' && item.bucket !== 'working')
+          ? '<div class="tray-row"><span class="tray-label">' + SVG.clock + ' 稍后提醒：</span>' +
+            '<button class="btn btn-ghost" data-act="snooze-30m" data-id="' + esc(item.id) + '">30m</button>' +
+            '<button class="btn btn-ghost" data-act="snooze-2h" data-id="' + esc(item.id) + '">2h</button>' +
+            '<button class="btn btn-ghost" data-act="snooze-tom" data-id="' + esc(item.id) + '">明早9点</button>' +
+            (item.snoozedUntil ? '<button class="btn btn-ghost" data-act="unsnooze" data-id="' + esc(item.id) + '">取消</button>' : '') +
+            '</div>'
+          : '';
+        moreHtml = '<div class="more-tray"><div class="tray-row">' + trayBtns.join('') + '</div>' + snoozeRow + '</div>';
+      }
+
+      const ts = item.bucket === 'decision' ? item.enteredBucketAt : item.lastActivityAt;
+
+      return '<div class="card b-' + item.bucket + (item.escalated ? ' escalated' : '') + '">' +
+        '<div class="card-top"><div class="pills">' + pills.join('') + '</div>' +
+        (ts ? '<span class="time-tag' + (item.escalated ? ' urgent' : '') + '">' + SVG.clock + esc(relTime(ts)) + '</span>' : '') +
+        '</div>' +
+        '<h4 class="headline">' + esc(hl.text) + '</h4>' +
+        (showAsked ? '<div class="asked-line">' + SVG.chat + '<span>问：' + esc(item.lastAsked) + '</span></div>' : '') +
+        (item.note ? '<div class="memo-chip">' + SVG.note + '<span>' + esc(item.note) + '</span></div>' : '') +
+        (previewMd ? '<div class="md-surface">' + renderMd(previewMd) + '</div>' : '') +
+        decisionHtml + fullHtml + replyHtml + noteHtml +
+        '<div class="card-actions"><div class="card-actions-left">' + leftBtns.join('') + '</div>' +
+        '<button class="btn btn-ghost" data-act="toggle-more" data-id="' + esc(item.id) + '">' + SVG.more + (moreOpen ? '收起' : '更多') + '</button></div>' +
+        moreHtml +
+        '</div>';
+    }
+
+    function render() {
+      const root = document.getElementById('root');
+      const snap = state.snapshot;
+      const hosts = snap ? snap.hosts || [] : [];
+      const showHost = hosts.length > 1;
+      const offline = hosts.filter(h => h.status === 'offline');
+      const pinned = snap ? snap.pinSidebar : true;
+      const counts = snap ? snap.counts : { decision: 0, review: 0, todo: 0, working: 0, archived: 0, escalated: 0, due: 0 };
+      const hasActiveFilter = state.sourceFilter !== 'all' || state.hostFilter !== 'all';
+
+      let html = '';
+
+      // Header
+      html += '<div class="header">' +
+        '<div class="brand"><span class="brand-icon">' + SVG.bell + '</span><span>专注收件箱</span></div>' +
+        '<div class="header-actions">' +
+          '<button class="btn ' + (pinned ? 'btn-pin-on' : 'btn-ghost') + '" data-act="toggle-pin" title="' + (pinned ? '已钉住：切会话自动保持本面板' : '点击钉住：切会话自动保持本面板') + '">' + SVG.pin + (pinned ? '已钉住' : '钉住') + '</button>' +
+          '<button class="btn btn-icon ' + (state.showAddTodo ? 'btn-primary' : 'btn-ghost') + '" data-act="toggle-add" title="随手记一条待办">' + SVG.plus + '</button>' +
+          '<button class="btn btn-icon btn-ghost" data-act="refresh" title="立即刷新"' + (state.refreshing ? ' disabled' : '') + '>' + SVG.refresh + '</button>' +
+        '</div></div>';
+
+      // 4-Cell Colored KPI Strip (clickable to focus a bucket)
+      const kpis = [
+        { key: 'decision', label: '待拍板', count: counts.decision, tone: 'tone-red' },
+        { key: 'review', label: '待验收', count: counts.review, tone: 'tone-amber' },
+        { key: 'todo', label: '待办', count: counts.todo, tone: 'tone-indigo' },
+        { key: 'working', label: '运行中', count: counts.working, tone: 'tone-emerald' }
+      ];
+      html += '<div class="kpi-grid">' + kpis.map(k =>
+        '<div class="kpi ' + k.tone + (k.count > 0 ? ' has' : '') + (state.bucketFocus === k.key ? ' active' : '') + '" data-kpi="' + k.key + '" title="点击仅看「' + k.label + '」，再点取消">' +
+          '<div class="kpi-num">' + k.count + '</div>' +
+          '<div class="kpi-label">' + k.label + '</div>' +
+        '</div>'
+      ).join('') + '</div>';
+
+      if (state.feedback) {
+        html += '<div class="banner ' + state.feedback.tone + '"><span>' + esc(state.feedback.text) + '</span><button class="btn btn-ghost" style="padding:1px 5px" data-act="clear-fb">✕</button></div>';
+      }
+      if (snap && snap.lastError) {
+        html += '<div class="banner warning"><span>部分同步异常：' + esc(snap.lastError) + '</span></div>';
+      }
+
+      // Quick-Add Todo Drawer
+      if (state.showAddTodo) {
+        const fw = snap && snap.focusedWorkspace;
+        const fwLabel = fw ? (fw.botName ? 'Bot·' + fw.botName : (fw.project || fw.displayName)) : '当前工作区';
+        html += '<div class="todo-form">' +
+          '<div class="todo-form-head"><span>' + SVG.pin + ' 新建自由待办</span><button class="btn btn-ghost" style="padding:1px 6px" data-act="toggle-add">取消</button></div>' +
+          '<input type="text" id="todo-title" placeholder="记一件怕忘的事..." value="' + esc(state.todoDraft.title) + '" />' +
+          '<input type="text" id="todo-note" placeholder="补充上下文或下一步（可选）" value="' + esc(state.todoDraft.note) + '" />' +
+          '<div class="two-col">' +
+            '<select id="todo-link"><option value="current"' + (state.todoDraft.link === 'current' ? ' selected' : '') + '>关联：' + esc(fwLabel) + '</option><option value="none"' + (state.todoDraft.link === 'none' ? ' selected' : '') + '>不关联（个人）</option></select>' +
+            '<select id="todo-remind"><option value="none"' + (state.todoDraft.remind === 'none' ? ' selected' : '') + '>不设提醒</option><option value="30m"' + (state.todoDraft.remind === '30m' ? ' selected' : '') + '>30 分钟后</option><option value="2h"' + (state.todoDraft.remind === '2h' ? ' selected' : '') + '>2 小时后</option><option value="tomorrow9"' + (state.todoDraft.remind === 'tomorrow9' ? ' selected' : '') + '>明早 09:00</option></select>' +
+          '</div>' +
+          '<button class="btn btn-primary" data-act="save-todo">' + SVG.check + '保存待办</button>' +
+        '</div>';
+      }
+
+      // View Switcher + Search + Filter
+      html += '<div class="seg-row"><div class="seg">' +
+        '<button class="seg-btn' + (state.viewMode === 'queue' ? ' active' : '') + '" data-view="queue">' + SVG.zap + '行动队列</button>' +
+        '<button class="seg-btn' + (state.viewMode === 'grouped' ? ' active' : '') + '" data-view="grouped">' + SVG.layers + '按项目 / Bot</button>' +
+      '</div></div>';
+
+      html += '<div class="search-row">' +
+        '<div class="search-box">' + SVG.search + '<input type="search" id="search-input" placeholder="搜项目、Bot、机器或内容..." value="' + esc(state.query) + '" /></div>' +
+        '<button class="btn btn-icon ' + (state.showFilters || hasActiveFilter ? 'btn-pin-on' : 'btn-ghost') + '" data-act="toggle-filters" title="来源与机器筛选">' + SVG.filter + '</button>' +
+      '</div>';
+
+      if (state.showFilters) {
+        const hostOpts = '<option value="all">全部机器 (' + (hosts.length || 1) + ')</option>' +
+          hosts.map(h => '<option value="' + esc(h.id) + '"' + (state.hostFilter === h.id ? ' selected' : '') + '>' + esc(h.name) + (h.status === 'offline' ? '（离线）' : '') + '</option>').join('');
+        html += '<div class="filter-tray">' +
+          '<select id="source-select"><option value="all"' + (state.sourceFilter === 'all' ? ' selected' : '') + '>全部来源</option><option value="projects"' + (state.sourceFilter === 'projects' ? ' selected' : '') + '>仅项目 & Worktree</option><option value="bots"' + (state.sourceFilter === 'bots' ? ' selected' : '') + '>仅 Bot & 决策</option><option value="todos"' + (state.sourceFilter === 'todos' ? ' selected' : '') + '>仅我的待办</option></select>' +
+          '<select id="host-select">' + hostOpts + '</select>' +
+          (offline.length ? '<div class="offline-hint">' + SVG.server + '离线主机已静默：' + esc(offline.map(h => h.name).join('、')) + '</div>' : '') +
+        '</div>';
+      }
+
+      // Main Body
+      if (state.loading && !snap) {
+        html += '<div class="empty-box"><div class="empty-title">正在同步跨机器项目与 Bot…</div></div>';
+      } else {
+        const items = getFilteredItems();
+        if (state.viewMode === 'queue') {
+          const buckets = [
+            { key: 'decision', title: '待拍板 · 阻塞与决策', items: items.filter(i => i.bucket === 'decision') },
+            { key: 'review', title: '待验收 · 跑完未确认', items: items.filter(i => i.bucket === 'review') },
+            { key: 'todo', title: '我的待办 · 标记与提醒', items: items.filter(i => i.bucket === 'todo') },
+            { key: 'working', title: '进行中', items: items.filter(i => i.bucket === 'working') },
+            { key: 'archived', title: '已归档', items: items.filter(i => i.bucket === 'archived') }
+          ];
+          const activeNonArch = buckets[0].items.length + buckets[1].items.length + buckets[2].items.length + buckets[3].items.length;
+          if (activeNonArch === 0) {
+            html += '<div class="empty-box"><div class="empty-icon">' + SVG.check + '</div><div class="empty-title">' + (state.bucketFocus ? '该分桶当前为空' : '全部清空') + '</div><div class="empty-desc">' + (state.bucketFocus ? '再次点击上方数字卡片可查看全部。' : '没有待拍板、待验收或进行中的事项。') + '</div></div>';
+          }
+          for (const b of buckets) {
+            if (b.items.length === 0) continue;
+            const collapsed = state.bucketFocus === b.key ? false : !!state.collapsed[b.key];
+            html += '<div class="section">' +
+              '<div class="sec-head" data-sec="' + b.key + '">' +
+                '<div class="sec-title"><span class="sec-dot ' + b.key + '"></span><span>' + b.title + '</span><span class="sec-count">' + b.items.length + '</span></div>' +
+                '<span class="time-tag">' + (collapsed ? '展开 ▸' : '收起 ▾') + '</span>' +
+              '</div>' +
+              (collapsed ? '' : b.items.map(it => renderCard(it, showHost)).join('')) +
+            '</div>';
+          }
+        } else {
+          const active = items.filter(i => i.bucket !== 'archived');
+          const map = new Map();
+          for (const it of active) {
+            const k = it.hostId + '::' + it.project;
+            if (!map.has(k)) map.set(k, { key: k, hostName: it.hostName, project: it.project, isBot: it.sourceKind === 'bot-chat' || it.sourceKind === 'bot-decision', items: [] });
+            map.get(k).items.push(it);
+          }
+          const groups = Array.from(map.values()).sort((a, b) => a.project.localeCompare(b.project, 'zh-CN'));
+          if (groups.length === 0) {
+            html += '<div class="empty-box"><div class="empty-title">暂无匹配项目或 Bot</div><div class="empty-desc">尝试清空搜索或切换筛选条件。</div></div>';
+          }
+          for (const g of groups) {
+            const collapsed = !!state.collapsed['g:' + g.key];
+            const label = showHost ? '[' + g.hostName + '] ' + g.project : g.project;
+            html += '<div class="section">' +
+              '<div class="sec-head" data-sec="g:' + esc(g.key) + '">' +
+                '<div class="sec-title">' + (g.isBot ? '<span class="pill pill-bot">' + SVG.bot + esc(label) + '</span>' : '<span class="pill pill-proj">' + SVG.folder + esc(label) + '</span>') + '<span class="sec-count">' + g.items.length + '</span></div>' +
+                '<span class="time-tag">' + (collapsed ? '展开 ▸' : '收起 ▾') + '</span>' +
+              '</div>' +
+              (collapsed ? '' : g.items.map(it => renderCard(it, false)).join('')) +
+            '</div>';
+          }
+        }
+      }
+
+      root.innerHTML = html;
+    }
+
+    // Input & Change listeners
+    document.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.id === 'search-input') {
+        const pos = t.selectionStart;
+        state.query = t.value;
+        render();
+        const el = document.getElementById('search-input');
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        return;
+      }
+      if (t.id === 'todo-title') { state.todoDraft.title = t.value; return; }
+      if (t.id === 'todo-note') { state.todoDraft.note = t.value; return; }
+      if (t.dataset.replyId) { state.replyDraft[t.dataset.replyId] = t.value; return; }
+      if (t.dataset.noteId) { state.noteDraft[t.dataset.noteId] = t.value; return; }
+      if (t.dataset.decComment) { state.decComment[t.dataset.decComment] = t.value; return; }
+    });
+
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.id === 'source-select') { state.sourceFilter = t.value; savePref('sourceFilter', t.value); render(); return; }
+      if (t.id === 'host-select') { state.hostFilter = t.value; savePref('hostFilter', t.value); render(); return; }
+      if (t.id === 'todo-link') { state.todoDraft.link = t.value; return; }
+      if (t.id === 'todo-remind') { state.todoDraft.remind = t.value; return; }
+      if (t.dataset.decId) {
+        const id = t.dataset.decId, q = t.dataset.decQ, opt = t.dataset.decOpt, multi = t.dataset.decMulti === '1';
+        state.decPick[id] = state.decPick[id] || {};
+        if (multi) {
+          const prev = state.decPick[id][q] || [];
+          state.decPick[id][q] = t.checked ? [...prev.filter(x => x !== opt), opt] : prev.filter(x => x !== opt);
+        } else {
+          state.decPick[id][q] = [opt];
+        }
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target && e.target.id === 'todo-title') {
+        e.preventDefault();
+        document.querySelector('[data-act="save-todo"]')?.click();
+      }
+    });
+
+    // Click delegation
+    document.addEventListener('click', async (e) => {
+      const extLink = e.target.closest('[data-ext-url]');
+      if (extLink) {
+        e.preventDefault();
+        try { await orca.shell.openExternal(extLink.dataset.extUrl); } catch {}
+        return;
+      }
+
+      const kpi = e.target.closest('[data-kpi]');
+      if (kpi) {
+        const key = kpi.dataset.kpi;
+        state.bucketFocus = state.bucketFocus === key ? null : key;
+        if (state.bucketFocus) {
+          state.viewMode = 'queue';
+          state.collapsed[state.bucketFocus] = false;
+        }
+        render();
+        return;
+      }
+
+      const vbtn = e.target.closest('[data-view]');
+      if (vbtn) {
+        state.viewMode = vbtn.dataset.view;
+        savePref('viewMode', state.viewMode);
+        render();
+        return;
+      }
+
+      const sec = e.target.closest('[data-sec]');
+      if (sec) {
+        const k = sec.dataset.sec;
+        state.collapsed[k] = !state.collapsed[k];
+        render();
+        return;
+      }
+
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      const id = btn.dataset.id;
+
+      try {
+        if (act === 'clear-fb') { state.feedback = null; render(); return; }
+        if (act === 'toggle-filters') { state.showFilters = !state.showFilters; render(); return; }
+        if (act === 'toggle-add') { state.showAddTodo = !state.showAddTodo; render(); return; }
+        if (act === 'refresh') { await refresh(true); return; }
+        if (act === 'toggle-pin') {
+          const cur = state.snapshot ? state.snapshot.pinSidebar : true;
+          state.snapshot = await orca.plugin.request('inbox.setPinSidebar', { pinned: !cur });
+          setFeedback('accent', state.snapshot.pinSidebar ? '已钉住：切会话自动保持本面板' : '已取消钉住');
+          return;
+        }
+        if (act === 'save-todo') {
+          const title = state.todoDraft.title.trim();
+          if (!title) { setFeedback('warning', '请先输入待办内容'); return; }
+          const fw = state.snapshot && state.snapshot.focusedWorkspace;
+          const linkCur = state.todoDraft.link === 'current' && fw;
+          const remindAt = state.todoDraft.remind === 'none' ? null : snoozeTs(state.todoDraft.remind);
+          state.snapshot = await orca.plugin.request('inbox.todoAdd', {
+            title,
+            note: state.todoDraft.note.trim(),
+            hostId: linkCur ? fw.hostId : 'local',
+            hostName: linkCur ? fw.hostName : '本机',
+            project: linkCur ? (fw.botName ? 'Bot · ' + fw.botName : (fw.project || fw.displayName)) : '个人待办',
+            workspaceId: linkCur ? fw.workspaceId : null,
+            botName: linkCur ? fw.botName : null,
+            remindAt
+          });
+          state.todoDraft = { title: '', note: '', link: 'current', remind: 'none' };
+          state.showAddTodo = false;
+          setFeedback('success', '已加入「我的待办」');
+          return;
+        }
+        if (act === 'open') {
+          const res = await orca.plugin.request('inbox.open', { itemId: id });
+          if (!res.ok) setFeedback('danger', res.message || '直达失败');
+          return;
+        }
+        if (act === 'toggle-more') { state.moreOpen[id] = !state.moreOpen[id]; render(); return; }
+        if (act === 'toggle-reply') { state.replyOpen[id] = !state.replyOpen[id]; render(); return; }
+        if (act === 'toggle-note') { state.noteOpen[id] = !state.noteOpen[id]; render(); return; }
+        if (act === 'full') {
+          if (state.fullMap[id]) { delete state.fullMap[id]; render(); return; }
+          state.fullMap[id] = { loading: true }; render();
+          const res = await orca.plugin.request('inbox.readFull', { itemId: id });
+          state.fullMap[id] = { loading: false, content: res.content };
+          render();
+          return;
+        }
+        if (act === 'send-reply') {
+          const text = (state.replyDraft[id] || '').trim();
+          if (!text) return;
+          state.replyBusy[id] = true; render();
+          const res = await orca.plugin.request('inbox.reply', { itemId: id, text });
+          state.replyBusy[id] = false;
+          if (!res.ok) {
+            setFeedback('danger', res.message || '发送失败');
+          } else {
+            state.replyDraft[id] = '';
+            state.replyOpen[id] = false;
+            state.moreOpen[id] = false;
+            if (res.snapshot) state.snapshot = res.snapshot;
+            setFeedback('success', '已发送回复');
+          }
+          return;
+        }
+        if (act === 'decide') {
+          const item = state.snapshot && state.snapshot.items.find(x => x.id === id);
+          if (!item) return;
+          const picks = state.decPick[id] || {};
+          const answers = (item.decisionQuestions || []).map(q => {
+            const rec = q.options.find(o => o.recommended);
+            return { prompt: q.prompt, selected: picks[q.prompt] || (rec ? [rec.label] : []) };
+          });
+          const comment = (state.decComment[id] || '').trim();
+          state.replyBusy[id] = true; render();
+          const res = await orca.plugin.request('inbox.decide', {
+            itemId: id,
+            answers,
+            ...(comment ? { comment } : {})
+          });
+          state.replyBusy[id] = false;
+          if (!res.ok) {
+            setFeedback('danger', res.message || '提交批复失败');
+          } else {
+            state.decComment[id] = '';
+            if (res.snapshot) state.snapshot = res.snapshot;
+            setFeedback('success', '已提交批复');
+          }
+          return;
+        }
+        if (act === 'save-note') {
+          state.snapshot = await orca.plugin.request('inbox.setNote', { itemId: id, note: state.noteDraft[id] || '' });
+          state.noteOpen[id] = false;
+          state.moreOpen[id] = false;
+          setFeedback('success', '已保存备忘');
+          return;
+        }
+        if (act === 'archive') {
+          state.snapshot = await orca.plugin.request('inbox.setState', { itemId: id, action: 'archive' });
+          state.moreOpen[id] = false;
+          render();
+          return;
+        }
+        if (act === 'restore') {
+          const item = state.snapshot && state.snapshot.items.find(x => x.id === id);
+          state.snapshot = await orca.plugin.request('inbox.setState', {
+            itemId: id,
+            action: item && item.sourceKind === 'custom-todo' ? 'todo' : 'review'
+          });
+          render();
+          return;
+        }
+        if (act === 'todo') {
+          state.snapshot = await orca.plugin.request('inbox.setState', { itemId: id, action: 'todo' });
+          state.moreOpen[id] = false;
+          setFeedback('accent', '已转入「我的待办」');
+          return;
+        }
+        if (act === 'snooze-30m' || act === 'snooze-2h' || act === 'snooze-tom') {
+          const preset = act === 'snooze-30m' ? '30m' : act === 'snooze-2h' ? '2h' : 'tomorrow9';
+          state.snapshot = await orca.plugin.request('inbox.setState', {
+            itemId: id,
+            action: 'snooze',
+            snoozeUntil: snoozeTs(preset)
+          });
+          state.moreOpen[id] = false;
+          setFeedback('accent', '已设定稍后提醒');
+          return;
+        }
+        if (act === 'unsnooze') {
+          state.snapshot = await orca.plugin.request('inbox.setState', { itemId: id, action: 'unsnooze' });
+          state.moreOpen[id] = false;
+          render();
+          return;
+        }
+        if (act === 'delete-todo') {
+          state.snapshot = await orca.plugin.request('inbox.todoDelete', { todoId: id });
+          render();
+          return;
+        }
+      } catch (err) {
+        setFeedback('danger', err && err.message ? err.message : String(err));
+      }
+    });
+
+    // Subscribe to live worker pushes & Orca theme changes
+    orca.plugin.on('inbox.updated', (snap) => {
+      state.snapshot = snap;
+      state.loading = false;
+      render();
+    });
+    orca.on('theme', () => {
+      // CSS vars and html.light/dark already updated by Orca
+    });
+
+    render();
+    refresh(true);
+  </script>
+</body>
+</html>
