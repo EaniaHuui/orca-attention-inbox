@@ -483,6 +483,7 @@ export function reconcileInbox(params: {
     let enteredAt = existing?.enteredAt ?? (c.stateStartedAt || c.lastActivityAt || now)
     let snoozedUntil = existing?.snoozedUntil ?? c.rawSnoozedUntil ?? null
     const note = existing?.note ?? ''
+    let strictReview = existing?.strictReview === true
     let reminderDue = false
     let escalated = false
 
@@ -552,10 +553,12 @@ export function reconcileInbox(params: {
       }
     } else if (c.rawState === 'working') {
       bucket = 'working'
-      // Keep note if any, but clear archived/review watermark so when this turn completes it enters review
+      // Keep note & strictReview preference, clear archived/review watermark so next completion enters review
       if (existing && existing.mode !== 'todo') {
         persisted.overlays[c.id] = {
           mode: 'review',
+          strictReview,
+          lastUnreadInOrca: c.unreadInOrca,
           ackedActivityAt: Math.min(existing.ackedActivityAt, c.lastActivityAt),
           enteredAt: now,
           snoozedUntil: null,
@@ -573,6 +576,8 @@ export function reconcileInbox(params: {
           bucket = 'archived'
           persisted.overlays[c.id] = {
             mode: 'archived',
+            strictReview: false,
+            lastUnreadInOrca: c.unreadInOrca,
             ackedActivityAt: c.lastActivityAt || now,
             enteredAt: c.lastActivityAt || now,
             snoozedUntil: null,
@@ -583,6 +588,8 @@ export function reconcileInbox(params: {
           bucket = 'archived'
           persisted.overlays[c.id] = {
             mode: 'archived',
+            strictReview: false,
+            lastUnreadInOrca: c.unreadInOrca,
             ackedActivityAt: c.lastActivityAt || now,
             enteredAt: c.lastActivityAt || now,
             snoozedUntil: null,
@@ -594,6 +601,8 @@ export function reconcileInbox(params: {
           enteredAt = c.lastActivityAt || now
           persisted.overlays[c.id] = {
             mode: 'review',
+            strictReview: false,
+            lastUnreadInOrca: c.unreadInOrca,
             ackedActivityAt: 0,
             enteredAt,
             snoozedUntil: null,
@@ -618,6 +627,8 @@ export function reconcileInbox(params: {
           enteredAt = c.lastActivityAt
           persisted.overlays[c.id] = {
             mode: 'review',
+            strictReview,
+            lastUnreadInOrca: c.unreadInOrca,
             ackedActivityAt: existing.ackedActivityAt,
             enteredAt,
             snoozedUntil: null,
@@ -636,8 +647,28 @@ export function reconcileInbox(params: {
           bucket = 'archived'
         }
       } else {
-        // existing.mode === 'review': stays in review persistently until user explicitly acts
-        bucket = 'review'
+        // existing.mode === 'review':
+        // Default mode: if Orca cleared unread (user opened the workspace), auto-archive!
+        // Strict mode (`strictReview === true`): never auto-archive until user explicitly clicks Accept.
+        if (!strictReview && existing.lastUnreadInOrca === true && c.unreadInOrca === false) {
+          bucket = 'archived'
+          persisted.overlays[c.id] = {
+            ...existing,
+            mode: 'archived',
+            lastUnreadInOrca: false,
+            ackedActivityAt: Math.max(now, c.lastActivityAt)
+          }
+          persistedChanged = true
+        } else {
+          bucket = 'review'
+          if (existing.lastUnreadInOrca !== c.unreadInOrca) {
+            persisted.overlays[c.id] = {
+              ...existing,
+              lastUnreadInOrca: c.unreadInOrca
+            }
+            persistedChanged = true
+          }
+        }
       }
     }
 
@@ -670,6 +701,7 @@ export function reconcileInbox(params: {
       note,
       rawState: c.rawState,
       unreadInOrca: c.unreadInOrca,
+      strictReview,
       lastActivityAt: c.lastActivityAt,
       enteredBucketAt: enteredAt,
       snoozedUntil,
@@ -754,6 +786,7 @@ function customTodoToItem(todo: CustomTodo, due: boolean): InboxItem {
     note: todo.note,
     rawState: todo.done ? 'done' : 'idle',
     unreadInOrca: false,
+    strictReview: false,
     lastActivityAt: todo.updatedAt,
     enteredBucketAt: todo.createdAt,
     snoozedUntil: todo.remindAt,
@@ -770,7 +803,7 @@ export function applyUserAction(
   item: InboxItem | undefined,
   input: {
     itemId: string
-    action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze'
+    action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze' | 'lock' | 'unlock'
     snoozeUntil?: number
     note?: string
   },
@@ -817,6 +850,8 @@ export function applyUserAction(
   if (input.action === 'archive') {
     next.overlays[input.itemId] = {
       mode: 'archived',
+      strictReview: false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
       ackedActivityAt: activityWatermark,
       enteredAt: prev?.enteredAt ?? now,
       snoozedUntil: null,
@@ -825,14 +860,40 @@ export function applyUserAction(
   } else if (input.action === 'review') {
     next.overlays[input.itemId] = {
       mode: 'review',
+      strictReview: prev?.strictReview ?? false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
       ackedActivityAt: prev?.ackedActivityAt ?? 0,
       enteredAt: now,
       snoozedUntil: null,
       note: baseNote
     }
+  } else if (input.action === 'lock') {
+    next.overlays[input.itemId] = {
+      mode: prev?.mode === 'todo' ? 'todo' : 'review',
+      strictReview: true,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
+      ackedActivityAt: prev?.ackedActivityAt ?? 0,
+      enteredAt: prev?.enteredAt ?? now,
+      snoozedUntil: prev?.snoozedUntil ?? null,
+      note: baseNote,
+      wakeBucket: prev?.wakeBucket
+    }
+  } else if (input.action === 'unlock') {
+    next.overlays[input.itemId] = {
+      mode: prev?.mode ?? 'review',
+      strictReview: false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
+      ackedActivityAt: prev?.ackedActivityAt ?? 0,
+      enteredAt: prev?.enteredAt ?? now,
+      snoozedUntil: prev?.snoozedUntil ?? null,
+      note: baseNote,
+      wakeBucket: prev?.wakeBucket
+    }
   } else if (input.action === 'todo') {
     next.overlays[input.itemId] = {
       mode: 'todo',
+      strictReview: prev?.strictReview ?? false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
       ackedActivityAt: activityWatermark,
       enteredAt: now,
       snoozedUntil: input.snoozeUntil ?? prev?.snoozedUntil ?? null,
@@ -844,6 +905,8 @@ export function applyUserAction(
       item?.bucket === 'decision' ? 'decision' : item?.bucket === 'todo' ? 'todo' : 'review'
     next.overlays[input.itemId] = {
       mode: prev?.mode ?? 'review',
+      strictReview: prev?.strictReview ?? false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
       ackedActivityAt: prev?.ackedActivityAt ?? 0,
       enteredAt: prev?.enteredAt ?? now,
       snoozedUntil: input.snoozeUntil ?? now + 30 * 60 * 1000,
@@ -853,6 +916,8 @@ export function applyUserAction(
   } else if (input.action === 'unsnooze') {
     next.overlays[input.itemId] = {
       mode: prev?.wakeBucket === 'todo' ? 'todo' : 'review',
+      strictReview: prev?.strictReview ?? false,
+      lastUnreadInOrca: item?.unreadInOrca ?? prev?.lastUnreadInOrca,
       ackedActivityAt: prev?.ackedActivityAt ?? 0,
       enteredAt: now,
       snoozedUntil: null,

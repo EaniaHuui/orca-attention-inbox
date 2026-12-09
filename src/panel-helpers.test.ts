@@ -33,6 +33,7 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
     note: '',
     rawState: 'done',
     unreadInOrca: true,
+    strictReview: false,
     lastActivityAt: 1000,
     enteredBucketAt: 1000,
     snoozedUntil: null,

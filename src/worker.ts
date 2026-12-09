@@ -314,7 +314,28 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       }
     }
 
-    async function handleOpenItem(itemId: string): Promise<{ ok: boolean; message?: string }> {
+    async function finishOpenSuccess(
+      item: InboxItem
+    ): Promise<{ ok: true; snapshot?: InboxSnapshot }> {
+      // Default behavior: opening a normal `review` item counts as accepted/reviewed.
+      // Items locked with `strictReview` stay in `review` until explicitly accepted.
+      if (item.bucket === 'review' && !item.strictReview) {
+        const next = applyUserAction(
+          persisted,
+          item,
+          { itemId: item.id, action: 'archive' },
+          nowFn()
+        )
+        await savePersisted(next)
+        const snap = await recomputeFromCache(null)
+        return { ok: true, snapshot: snap }
+      }
+      return { ok: true }
+    }
+
+    async function handleOpenItem(
+      itemId: string
+    ): Promise<{ ok: boolean; message?: string; snapshot?: InboxSnapshot }> {
       const item = findItem(itemId)
       if (!item) return { ok: false, message: '未找到该条记录，可能已被清理' }
       const errors: string[] = []
@@ -323,7 +344,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       if (item.terminalId && !item.environmentSelector) {
         try {
           const focusRes = await orca.host.call('terminal.focus', { terminalId: item.terminalId })
-          if (focusRes.focused) return { ok: true }
+          if (focusRes.focused) return await finishOpenSuccess(item)
         } catch (err) {
           errors.push(`terminal.focus: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -344,11 +365,11 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       // 3) For Bot chats, also focus the exact chat tab inside the Bot home
       if (item.botName && item.botChatId) {
         const chatRes = await openBotChatFn(item.botName, item.botChatId, item.environmentSelector)
-        if (chatRes.ok) return { ok: true }
+        if (chatRes.ok) return await finishOpenSuccess(item)
         if (chatRes.error) errors.push(`bot chats open: ${chatRes.error}`)
       }
 
-      if (workspaceOpened) return { ok: true }
+      if (workspaceOpened) return await finishOpenSuccess(item)
 
       // 4) Fallback for Git worktrees via CLI `worktree activate`
       if (item.workspaceId && !item.workspaceId.startsWith('folder:')) {
@@ -356,7 +377,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
           ? `identity:${item.workspaceIdentityKey}`
           : `id:${item.workspaceId}`
         const actRes = await activateWorktreeFn(selector, item.environmentSelector)
-        if (actRes.ok) return { ok: true }
+        if (actRes.ok) return await finishOpenSuccess(item)
         if (actRes.error) errors.push(`worktree activate: ${actRes.error}`)
       }
 
@@ -454,7 +475,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
 
     async function handleSetState(input: {
       itemId: string
-      action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze'
+      action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze' | 'lock' | 'unlock'
       snoozeUntil?: number
       note?: string
     }): Promise<InboxSnapshot> {

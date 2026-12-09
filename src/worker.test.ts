@@ -137,6 +137,9 @@ test('inbox.open resolves listed workspace identity key and calls workspace.open
   const res = await worker.request('inbox.open', { itemId: 'ws-agent:local:s1' })
   assert.equal(res.ok, true)
   assert.deepEqual(openedIds, ['identity:wt2:local:real-uuid'])
+  // Opening a default review item auto-archives it
+  assert.equal(res.snapshot?.counts.review, 0)
+  assert.equal(res.snapshot?.counts.archived, 1)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

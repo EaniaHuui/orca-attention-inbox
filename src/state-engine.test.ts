@@ -191,7 +191,7 @@ test('cold start keeps unread/24h in review, archives stale >24h, collapses done
   assert.match(bar.text, /待验 2/)
 })
 
-test('glancing (unread turning false) does NOT clear review; explicit archive clears it, and a new turn brings it back', () => {
+test('default review auto-archives when Orca clears unread, while strictReview stays locked until explicit archive', () => {
   const now = 1_796_800_000_000
   const raw = sampleBundle(now)
   const first = reconcileInbox({
@@ -202,23 +202,34 @@ test('glancing (unread turning false) does NOT clear review; explicit archive cl
     now
   })
 
-  // Simulate user clicking workspace in Orca so unread becomes false
+  const mainItem = first.snapshot.items.find((i) => i.id === 'ws-agent:local:sess-main')!
+  assert.equal(mainItem.bucket, 'review')
+  assert.equal(mainItem.strictReview, false)
+
+  // Lock it as strictReview -> opening (unread becoming false) does NOT clear it
+  const locked = applyUserAction(
+    first.persisted,
+    mainItem,
+    { itemId: mainItem.id, action: 'lock' },
+    now + MIN
+  )
   raw.workspaces[0]!.unread = false
-  const afterGlance = reconcileInbox({
+  const afterLockedGlance = reconcileInbox({
     raw,
-    prevPersisted: first.persisted,
+    prevPersisted: locked,
     settings: DEFAULT_SETTINGS,
     focusedWorkspace: null,
     now: now + 2 * MIN
   })
-  const mainAfterGlance = afterGlance.snapshot.items.find((i) => i.id === 'ws-agent:local:sess-main')!
-  assert.equal(mainAfterGlance.bucket, 'review')
+  const stillLocked = afterLockedGlance.snapshot.items.find((i) => i.id === mainItem.id)!
+  assert.equal(stillLocked.bucket, 'review')
+  assert.equal(stillLocked.strictReview, true)
 
   // Explicit archive clears it
   const archivedState = applyUserAction(
-    afterGlance.persisted,
-    mainAfterGlance,
-    { itemId: mainAfterGlance.id, action: 'archive' },
+    afterLockedGlance.persisted,
+    stillLocked,
+    { itemId: mainItem.id, action: 'archive' },
     now + 3 * MIN
   )
   const afterArchive = reconcileInbox({
@@ -229,11 +240,12 @@ test('glancing (unread turning false) does NOT clear review; explicit archive cl
     now: now + 4 * MIN
   })
   assert.equal(
-    afterArchive.snapshot.items.find((i) => i.id === 'ws-agent:local:sess-main')!.bucket,
+    afterArchive.snapshot.items.find((i) => i.id === mainItem.id)!.bucket,
     'archived'
   )
 
-  // A new turn finishes later -> automatically re-enters review
+  // A new turn finishes later with unread=true -> re-enters default review, then unread->false auto-archives it!
+  raw.workspaces[0]!.unread = true
   raw.workspaces[0]!.agents[0]!.updatedAt = now + 10 * MIN
   const afterNewTurn = reconcileInbox({
     raw,
@@ -243,8 +255,21 @@ test('glancing (unread turning false) does NOT clear review; explicit archive cl
     now: now + 10 * MIN
   })
   assert.equal(
-    afterNewTurn.snapshot.items.find((i) => i.id === 'ws-agent:local:sess-main')!.bucket,
+    afterNewTurn.snapshot.items.find((i) => i.id === mainItem.id)!.bucket,
     'review'
+  )
+
+  raw.workspaces[0]!.unread = false
+  const afterNormalVisit = reconcileInbox({
+    raw,
+    prevPersisted: afterNewTurn.persisted,
+    settings: DEFAULT_SETTINGS,
+    focusedWorkspace: null,
+    now: now + 11 * MIN
+  })
+  assert.equal(
+    afterNormalVisit.snapshot.items.find((i) => i.id === mainItem.id)!.bucket,
+    'archived'
   )
 })
 

@@ -443,12 +443,19 @@
       flex-direction: column;
       gap: 6px;
       box-shadow: var(--shadow);
-      transition: border-color 0.14s ease, transform 0.12s ease;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
-    .card:hover { border-color: var(--fg-soft); }
+    .card.clickable { cursor: pointer; }
+    .card.clickable:hover {
+      border-color: var(--indigo-border);
+      background: var(--card-hover);
+    }
     .card.b-decision.escalated {
       background: linear-gradient(180deg, var(--red-bg) 0%, var(--card) 55%);
       border-color: var(--red-border);
+    }
+    .card.strict-locked {
+      border-color: var(--amber-border);
     }
     .card.b-archived { opacity: 0.76; }
 
@@ -537,16 +544,43 @@
       background: var(--muted-bg);
       border: 1px solid var(--border);
       border-radius: 7px;
-      padding: 7px 9px;
+      overflow: hidden;
       font-size: 12px;
       line-height: 1.5;
       color: var(--fg);
       overflow-wrap: anywhere;
     }
+    .md-body {
+      padding: 7px 9px;
+    }
     .md-surface.full {
       border-color: var(--indigo-border);
-      max-height: 360px;
+    }
+    .md-surface.full .md-body {
+      max-height: 340px;
       overflow-y: auto;
+    }
+    .md-expand-bar {
+      appearance: none;
+      width: 100%;
+      border: none;
+      border-top: 1px solid var(--border);
+      background: transparent;
+      color: var(--fg-soft);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .md-expand-bar:hover {
+      background: var(--card-hover);
+      color: var(--sky);
     }
     .md-surface h1, .md-surface h2, .md-surface h3, .md-surface h4 {
       margin: 5px 0 3px;
@@ -723,7 +757,11 @@
       zap: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
       trash: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
       flame: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>',
-      undo: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>'
+      undo: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
+      lock: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+      unlock: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>',
+      chevDown: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+      chevUp: '<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>'
     };
 
     const state = {
@@ -968,6 +1006,7 @@
       }
       if (item.escalated) pills.push('<span class="pill pill-danger">' + SVG.flame + '超时</span>');
       if (item.reminderDue) pills.push('<span class="pill pill-danger">' + SVG.clock + '到点</span>');
+      if (item.strictReview && item.bucket === 'review') pills.push('<span class="pill pill-warn">' + SVG.lock + '需手动验收</span>');
       if (item.isBubbledSubagent) pills.push('<span class="pill pill-danger">子任务阻塞</span>');
       if (item.snoozedUntil && item.snoozedUntil > now) {
         pills.push('<span class="pill pill-warn">' + SVG.clock + esc(clockLabel(item.snoozedUntil)) + '</span>');
@@ -979,12 +1018,30 @@
         pills.push('<span class="pill pill-muted">' + subText + '</span>');
       }
 
-      const previewMd = !full ? compactMd(item.lastSaid, 4, 240) : '';
+      const previewMd = compactMd(item.lastSaid, 4, 240);
+      const canExpandFull = item.sourceKind !== 'custom-todo' && Boolean(item.orcaSessionId || item.botItemUid || item.lastSaid);
+
+      let contentHtml = '';
+      if (full) {
+        contentHtml =
+          '<div class="md-surface full" data-no-card-open="1">' +
+            '<div class="md-body">' + (full.loading ? '正在加载完整回复…' : renderMd(full.content || '')) + '</div>' +
+            '<button class="md-expand-bar" data-act="full" data-id="' + esc(item.id) + '">' + SVG.chevUp + '收起全文</button>' +
+          '</div>';
+      } else if (previewMd) {
+        contentHtml =
+          '<div class="md-surface">' +
+            '<div class="md-body">' + renderMd(previewMd) + '</div>' +
+            (canExpandFull
+              ? '<button class="md-expand-bar" data-act="full" data-id="' + esc(item.id) + '">' + SVG.chevDown + '展开全文</button>'
+              : '') +
+          '</div>';
+      }
 
       let decisionHtml = '';
       if (item.sourceKind === 'bot-decision' && item.decisionQuestions && item.decisionQuestions.length > 0) {
         const picks = state.decPick[item.id] || {};
-        decisionHtml = '<div class="decision-box">' + item.decisionQuestions.map((q) => {
+        decisionHtml = '<div class="decision-box" data-no-card-open="1">' + item.decisionQuestions.map((q) => {
           const rec = q.options.find(o => o.recommended);
           const cur = picks[q.prompt] || (rec ? [rec.label] : []);
           const opts = q.options.map((o) => {
@@ -1000,25 +1057,27 @@
         '<button class="btn btn-warning" data-act="decide" data-id="' + esc(item.id) + '"' + (replyBusy ? ' disabled' : '') + '>' + SVG.check + (replyBusy ? '提交中' : '批复') + '</button></div></div>';
       }
 
-      const fullHtml = full
-        ? '<div class="md-surface full">' + (full.loading ? '正在加载完整回复…' : renderMd(full.content || '')) + '</div>'
-        : '';
-
       const replyHtml = replyOpen
-        ? '<div class="inline-form"><textarea rows="2" placeholder="直接发送回复，发出后自动切回进行中..." data-reply-id="' + esc(item.id) + '">' + esc(state.replyDraft[item.id] || '') + '</textarea>' +
+        ? '<div class="inline-form" data-no-card-open="1"><textarea rows="2" placeholder="直接发送回复，发出后自动切回进行中..." data-reply-id="' + esc(item.id) + '">' + esc(state.replyDraft[item.id] || '') + '</textarea>' +
           '<div class="inline-row" style="justify-content:flex-end"><button class="btn btn-ghost" data-act="toggle-reply" data-id="' + esc(item.id) + '">取消</button>' +
           '<button class="btn btn-primary" data-act="send-reply" data-id="' + esc(item.id) + '"' + (replyBusy ? ' disabled' : '') + '>' + (replyBusy ? '发送中...' : '发送') + '</button></div></div>'
         : '';
 
       const noteHtml = noteOpen
-        ? '<div class="inline-form"><div class="inline-row"><input type="text" placeholder="写一句备忘（例如：等接口部署完再验）" value="' + esc(state.noteDraft[item.id] ?? item.note) + '" data-note-id="' + esc(item.id) + '" />' +
+        ? '<div class="inline-form" data-no-card-open="1"><div class="inline-row"><input type="text" placeholder="写一句备忘（例如：等接口部署完再验）" value="' + esc(state.noteDraft[item.id] ?? item.note) + '" data-note-id="' + esc(item.id) + '" />' +
           '<button class="btn btn-primary" data-act="save-note" data-id="' + esc(item.id) + '">保存</button></div></div>'
         : '';
 
       const leftBtns = [];
-      if (canJump) leftBtns.push('<button class="btn btn-primary" data-act="open" data-id="' + esc(item.id) + '">' + SVG.jump + '直达</button>');
-      if (item.bucket === 'decision' && canReply && (!item.decisionQuestions || item.decisionQuestions.length === 0)) {
-        leftBtns.push('<button class="btn btn-warning" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
+      if (canReply) {
+        leftBtns.push('<button class="btn ' + (replyOpen ? 'btn-primary' : '') + '" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
+      }
+      if (item.bucket === 'review') {
+        leftBtns.push(
+          '<button class="btn ' + (item.strictReview ? 'btn-warning' : 'btn-ghost') + '" data-act="' + (item.strictReview ? 'unlock' : 'lock') + '" data-id="' + esc(item.id) + '" title="' + (item.strictReview ? '已锁定：跳过去看不会自动消失，点击取消锁定' : '点击锁定为「需手动验收」：反复查看也不自动消失') + '">' +
+            (item.strictReview ? SVG.lock + '手动验收' : SVG.unlock + '锁住') +
+          '</button>'
+        );
       }
       if (item.bucket !== 'archived' && item.bucket !== 'working') {
         leftBtns.push('<button class="btn btn-success" data-act="archive" data-id="' + esc(item.id) + '">' + SVG.check + (item.sourceKind === 'custom-todo' ? '完成' : '验收') + '</button>');
@@ -1029,8 +1088,6 @@
       let moreHtml = '';
       if (moreOpen) {
         const trayBtns = [];
-        if (item.sourceKind !== 'custom-todo') trayBtns.push('<button class="btn" data-act="full" data-id="' + esc(item.id) + '">' + SVG.doc + (full ? '收起全文' : '看全文') + '</button>');
-        if (canReply) trayBtns.push('<button class="btn" data-act="toggle-reply" data-id="' + esc(item.id) + '">' + SVG.chat + '回复</button>');
         if (item.bucket === 'review' || item.bucket === 'decision') trayBtns.push('<button class="btn" data-act="todo" data-id="' + esc(item.id) + '">' + SVG.pin + '转待办</button>');
         trayBtns.push('<button class="btn" data-act="toggle-note" data-id="' + esc(item.id) + '">' + SVG.note + '备忘</button>');
         if (item.sourceKind === 'custom-todo') trayBtns.push('<button class="btn btn-danger" data-act="delete-todo" data-id="' + esc(item.id) + '">' + SVG.trash + '删除</button>');
@@ -1043,21 +1100,21 @@
             (item.snoozedUntil ? '<button class="btn btn-ghost" data-act="unsnooze" data-id="' + esc(item.id) + '">取消</button>' : '') +
             '</div>'
           : '';
-        moreHtml = '<div class="more-tray"><div class="tray-row">' + trayBtns.join('') + '</div>' + snoozeRow + '</div>';
+        moreHtml = '<div class="more-tray" data-no-card-open="1"><div class="tray-row">' + trayBtns.join('') + '</div>' + snoozeRow + '</div>';
       }
 
       const ts = item.bucket === 'decision' ? item.enteredBucketAt : item.lastActivityAt;
+      const cardAttrs = canJump ? ' data-card-open="' + esc(item.id) + '"' : '';
 
-      return '<div class="card b-' + item.bucket + (item.escalated ? ' escalated' : '') + '">' +
+      return '<div class="card b-' + item.bucket + (item.escalated ? ' escalated' : '') + (item.strictReview && item.bucket === 'review' ? ' strict-locked' : '') + (canJump ? ' clickable' : '') + '"' + cardAttrs + '>' +
         '<div class="card-top"><div class="pills">' + pills.join('') + '</div>' +
         (ts ? '<span class="time-tag' + (item.escalated ? ' urgent' : '') + '">' + SVG.clock + esc(relTime(ts)) + '</span>' : '') +
         '</div>' +
         '<h4 class="headline">' + esc(hl.text) + '</h4>' +
         (showAsked ? '<div class="asked-line">' + SVG.chat + '<span>问：' + esc(item.lastAsked) + '</span></div>' : '') +
         (item.note ? '<div class="memo-chip">' + SVG.note + '<span>' + esc(item.note) + '</span></div>' : '') +
-        (previewMd ? '<div class="md-surface">' + renderMd(previewMd) + '</div>' : '') +
-        decisionHtml + fullHtml + replyHtml + noteHtml +
-        '<div class="card-actions"><div class="card-actions-left">' + leftBtns.join('') + '</div>' +
+        contentHtml + decisionHtml + replyHtml + noteHtml +
+        '<div class="card-actions" data-no-card-open="1"><div class="card-actions-left">' + leftBtns.join('') + '</div>' +
         '<button class="btn btn-ghost" data-act="toggle-more" data-id="' + esc(item.id) + '">' + SVG.more + (moreOpen ? '收起' : '更多') + '</button></div>' +
         moreHtml +
         '</div>';
@@ -1153,7 +1210,7 @@
             { key: 'review', title: '待验收 · 跑完未确认', items: items.filter(i => i.bucket === 'review') },
             { key: 'todo', title: '我的待办 · 标记与提醒', items: items.filter(i => i.bucket === 'todo') },
             { key: 'working', title: '进行中', items: items.filter(i => i.bucket === 'working') },
-            { key: 'archived', title: '已归档', items: items.filter(i => i.bucket === 'archived') }
+            { key: 'archived', title: '已完成', items: items.filter(i => i.bucket === 'archived') }
           ];
           const activeNonArch = buckets[0].items.length + buckets[1].items.length + buckets[2].items.length + buckets[3].items.length;
           if (activeNonArch === 0) {
@@ -1280,7 +1337,27 @@
       }
 
       const btn = e.target.closest('[data-act]');
-      if (!btn) return;
+      if (!btn) {
+        // Clicking anywhere on the card body (except interactive controls/buttons/expanded full area) jumps directly!
+        if (!e.target.closest('button, input, textarea, select, label, a, [data-no-card-open]')) {
+          const card = e.target.closest('[data-card-open]');
+          if (card) {
+            const cardId = card.dataset.cardOpen;
+            try {
+              const res = await orca.plugin.request('inbox.open', { itemId: cardId });
+              if (!res.ok) {
+                setFeedback('danger', res.message || '直达失败');
+              } else if (res.snapshot) {
+                state.snapshot = res.snapshot;
+                render();
+              }
+            } catch (err) {
+              setFeedback('danger', err && err.message ? err.message : String(err));
+            }
+          }
+        }
+        return;
+      }
       const act = btn.dataset.act;
       const id = btn.dataset.id;
 
@@ -1319,6 +1396,12 @@
         if (act === 'open') {
           const res = await orca.plugin.request('inbox.open', { itemId: id });
           if (!res.ok) setFeedback('danger', res.message || '直达失败');
+          else if (res.snapshot) { state.snapshot = res.snapshot; render(); }
+          return;
+        }
+        if (act === 'lock' || act === 'unlock') {
+          state.snapshot = await orca.plugin.request('inbox.setState', { itemId: id, action: act });
+          setFeedback('accent', act === 'lock' ? '已设为「需手动验收」：反复查看也不自动消失' : '已恢复默认：跳转查看即自动验收');
           return;
         }
         if (act === 'toggle-more') { state.moreOpen[id] = !state.moreOpen[id]; render(); return; }

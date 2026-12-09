@@ -217,6 +217,6 @@ export function bucketMeta(bucket: InboxBucket): {
     case 'working':
       return { title: '🔵 进行中', tone: 'neutral', shortLabel: '运行中' }
     case 'archived':
-      return { title: '✅ 已归档', tone: 'success', shortLabel: '已归档' }
+      return { title: '✅ 已完成', tone: 'success', shortLabel: '已完成' }
   }
 }

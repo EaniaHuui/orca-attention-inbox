@@ -67,6 +67,7 @@ export interface InboxItem {
   /** Timing & alerts */
   rawState: AgentRunState
   unreadInOrca: boolean
+  strictReview: boolean
   lastActivityAt: number
   enteredBucketAt: number
   snoozedUntil: number | null
@@ -103,6 +104,10 @@ export interface CustomTodo {
 export interface ItemOverlayRecord {
   /** User's explicit workflow state override */
   mode: 'review' | 'todo' | 'archived'
+  /** When true, opening/visiting the session does NOT auto-archive; requires explicit Accept */
+  strictReview?: boolean
+  /** Previous Orca unread state, used to detect when user opened the workspace directly in Orca */
+  lastUnreadInOrca?: boolean
   /** Activity timestamp already acknowledged by user */
   ackedActivityAt: number
   /** When the item entered current attention bucket */

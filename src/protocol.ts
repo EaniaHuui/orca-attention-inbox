@@ -13,7 +13,7 @@ declare module 'orca' {
     }
     'inbox.open': {
       input: { itemId: string }
-      output: { ok: boolean; message?: string }
+      output: { ok: boolean; message?: string; snapshot?: InboxSnapshot }
     }
     'inbox.readFull': {
       input: { itemId: string }
@@ -34,7 +34,7 @@ declare module 'orca' {
     'inbox.setState': {
       input: {
         itemId: string
-        action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze'
+        action: 'archive' | 'review' | 'todo' | 'snooze' | 'unsnooze' | 'lock' | 'unlock'
         snoozeUntil?: number
         note?: string
       }
