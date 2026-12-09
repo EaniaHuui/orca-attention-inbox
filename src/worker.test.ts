@@ -92,39 +92,51 @@ test('worker answers snapshot, todo CRUD, inline reply, and archives cleanly wit
   await worker.deactivate()
 })
 
-test('standalone local web server serves HTML dashboard and live JSON snapshot', async () => {
-  const { startLocalWebServer } = await import('./web-server')
-  const { reconcileInbox, createEmptyPersistedState, DEFAULT_SETTINGS } = await import('./state-engine')
-  const reconciled = reconcileInbox({
-    raw: makeMockBundle(),
-    prevPersisted: createEmptyPersistedState(),
-    settings: DEFAULT_SETTINGS,
-    focusedWorkspace: null,
-    now
+test('inbox.open resolves listed workspace identity key and calls workspace.open', async () => {
+  const { mockHost } = await import('orca/testing')
+  const openedIds: string[] = []
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'identity:wt2:local:real-uuid',
+            kind: 'worktree',
+            name: 'demo-app',
+            project: 'demo-app',
+            projectId: 'repo-1',
+            path: '/work/demo-app',
+            branch: 'main',
+            hostId: 'local'
+          }
+        ],
+        truncated: false
+      },
+      'workspace.open': (params: { workspaceId: string }) => {
+        openedIds.push(params.workspaceId)
+        return { opened: true }
+      }
+    }
   })
-  const srv = await startLocalWebServer(0, {
-    getSnapshot: async () => reconciled.snapshot,
-    openItem: async () => ({ ok: true }),
-    readFull: async () => ({ content: '# full', source: 'session' }),
-    reply: async () => ({ ok: true, snapshot: reconciled.snapshot }),
-    decide: async () => ({ ok: true, snapshot: reconciled.snapshot }),
-    setState: async () => reconciled.snapshot,
-    setNote: async () => reconciled.snapshot,
-    todoAdd: async () => reconciled.snapshot,
-    todoDelete: async () => reconciled.snapshot,
-    setPinSidebar: async () => reconciled.snapshot
-  })
-  try {
-    const htmlRes = await fetch(srv.url)
-    assert.equal(htmlRes.status, 200)
-    const html = await htmlRes.text()
-    assert.match(html, /专注收件箱 · 独立看板/)
 
-    const snapRes = await fetch(`${srv.url}/api/snapshot`)
-    assert.equal(snapRes.status, 200)
-    const snapJson = (await snapRes.json()) as { counts: { review: number } }
-    assert.equal(snapJson.counts.review, 1)
-  } finally {
-    await srv.close()
+  const bundle = makeMockBundle()
+  bundle.workspaces[0]!.identityKey = 'wt2:local:real-uuid'
+  bundle.workspaces[0]!.path = '/work/demo-app'
+
+  const mod = {
+    default: createWorkerActivator({
+      discover: async () => bundle,
+      openSidebar: async () => {},
+      now: () => now,
+      disableBackgroundTimers: true
+    })
   }
+
+  const worker = await mountWorker(mod, { host })
+  await worker.request('inbox.snapshot', { refresh: true })
+  const res = await worker.request('inbox.open', { itemId: 'ws-agent:local:s1' })
+  assert.equal(res.ok, true)
+  assert.deepEqual(openedIds, ['identity:wt2:local:real-uuid'])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
 })

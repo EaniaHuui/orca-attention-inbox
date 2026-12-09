@@ -208,6 +208,8 @@ interface RawCliHost {
 
 interface RawCliWorktree {
   worktreeId?: string
+  identity?: { key?: string } | null
+  path?: string | null
   hostId?: string
   repo?: string
   displayName?: string
@@ -396,6 +398,8 @@ async function discoverSingleRuntime(
 
     workspaces.push({
       workspaceId: wtId,
+      identityKey: wt.identity?.key ?? null,
+      path: wt.path ?? null,
       hostId,
       hostName,
       environmentSelector: envSelector,
@@ -697,16 +701,31 @@ export async function openBotChatTab(
   return runOrcaJson(['bot', 'chats', 'open', chatId, '--bot', botName, '--focus', ...envFlags], 10_000)
 }
 
-export async function openPluginSidebar(panelId: string): Promise<void> {
-  const listRes = await runOrcaJson<{
-    plugins?: Array<{ pluginKey?: string; panels?: Array<{ id?: string }> }>
-  }>(['plugin', 'list'], 8_000)
+let cachedPluginKey: string | null = null
 
-  const match = listRes.result?.plugins?.find(
-    (p) =>
-      p.pluginKey?.endsWith('.attention-inbox') ||
-      p.panels?.some((panel) => panel.id === panelId)
-  )
-  const pluginKey = match?.pluginKey || 'local.attention-inbox'
-  await runOrcaJson(['plugin', 'open', pluginKey, '--panel', panelId], 8_000)
+export async function openPluginSidebar(panelId: string): Promise<void> {
+  if (!cachedPluginKey) {
+    const listRes = await runOrcaJson<{
+      plugins?: Array<{ pluginKey?: string; panels?: Array<{ id?: string }> }>
+    }>(['plugin', 'list'], 8_000)
+
+    const match = listRes.result?.plugins?.find(
+      (p) =>
+        p.pluginKey?.endsWith('.attention-inbox') ||
+        p.panels?.some((panel) => panel.id === panelId)
+    )
+    cachedPluginKey = match?.pluginKey || 'local.attention-inbox'
+  }
+  const res = await runOrcaJson(['plugin', 'open', cachedPluginKey, '--panel', panelId], 8_000)
+  if (!res.ok) {
+    cachedPluginKey = null
+  }
+}
+
+export async function activateRemoteWorktree(
+  selector: string,
+  environmentSelector?: string
+): Promise<CliResult<unknown>> {
+  const envFlags = environmentSelector ? ['--environment', environmentSelector] : []
+  return runOrcaJson(['worktree', 'activate', '--worktree', selector, ...envFlags], 10_000)
 }

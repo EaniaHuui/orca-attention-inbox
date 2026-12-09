@@ -47,6 +47,8 @@ export interface InboxItem {
   worktreeName: string | null
   branch: string | null
   workspaceId: string | null
+  workspaceIdentityKey?: string | null
+  workspacePath?: string | null
   botName: string | null
   botChatId: string | null
   botItemUid: string | null
@@ -123,7 +125,6 @@ export interface PersistedState {
 
 export interface PluginSettings {
   pinSidebar: boolean
-  webPort: number
   pollIntervalSec: number
   escalationMinutes: number
   notifyOnDecision: boolean
@@ -164,7 +165,6 @@ export interface InboxSnapshot {
   focusedWorkspace: ActiveWorkspaceContext | null
   escalationMinutes: number
   pinSidebar: boolean
-  webUrl: string | null
 }
 
 export interface RawWorkspaceAgent {
@@ -184,6 +184,8 @@ export interface RawWorkspaceAgent {
 
 export interface RawWorkspace {
   workspaceId: string
+  identityKey?: string | null
+  path?: string | null
   hostId: string
   hostName: string
   environmentSelector?: string

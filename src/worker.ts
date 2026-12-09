@@ -2,6 +2,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type { JsonValue } from 'orca/host'
 import { randomUUID } from 'node:crypto'
 import {
+  activateRemoteWorktree,
   discoverAllSources,
   openBotChatTab,
   openPluginSidebar,
@@ -19,11 +20,6 @@ import {
   normalizePersistedState,
   reconcileInbox
 } from './state-engine'
-import {
-  openUrlInBrowser,
-  startLocalWebServer,
-  type LocalWebServerHandle
-} from './web-server'
 import type {
   ActiveWorkspaceContext,
   CustomTodo,
@@ -40,7 +36,6 @@ const STORAGE_KEY = 'attentionInbox.state.v1'
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let pinTimer: ReturnType<typeof setTimeout> | null = null
-let activeWebServer: LocalWebServerHandle | null = null
 
 export interface WorkerDeps {
   discover?: (includePairedEnvironments: boolean) => Promise<RawDiscoveryBundle>
@@ -48,8 +43,8 @@ export interface WorkerDeps {
   readBotItem?: (uid: string, env?: string) => Promise<string>
   sendChat?: (sessionId: string, text: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openBotChat?: (botName: string, chatId: string, env?: string) => Promise<{ ok: boolean; error?: string }>
+  activateWorktree?: (selector: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openSidebar?: () => Promise<void>
-  openBrowser?: (url: string) => Promise<void>
   now?: () => number
   disableBackgroundTimers?: boolean
 }
@@ -60,10 +55,6 @@ async function readSettings(orca: OrcaWorkerApi): Promise<PluginSettings> {
     return {
       pinSidebar:
         typeof raw.pinSidebar === 'boolean' ? raw.pinSidebar : DEFAULT_SETTINGS.pinSidebar,
-      webPort:
-        typeof raw.webPort === 'number'
-          ? Math.max(1024, Math.min(65535, Math.round(raw.webPort)))
-          : DEFAULT_SETTINGS.webPort,
       pollIntervalSec:
         typeof raw.pollIntervalSec === 'number'
           ? Math.max(5, Math.min(300, Math.round(raw.pollIntervalSec)))
@@ -109,7 +100,11 @@ async function readFocusedWorkspace(
   try {
     const ctx = await orca.host.call('workspace.readContext')
     if (!ctx) return null
-    const matched = raw?.workspaces.find((w) => w.workspaceId === ctx.workspaceId)
+    const matched = raw?.workspaces.find(
+      (w) =>
+        w.workspaceId === ctx.workspaceId ||
+        (w.identityKey && `identity:${w.identityKey}` === ctx.workspaceId)
+    )
     return {
       workspaceId: ctx.workspaceId ?? null,
       displayName: ctx.displayName || matched?.displayName || '当前工作区',
@@ -130,8 +125,8 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
   const readBotItemFn = deps.readBotItem ?? readFullBotItemContent
   const sendChatFn = deps.sendChat ?? sendChatMessage
   const openBotChatFn = deps.openBotChat ?? openBotChatTab
+  const activateWorktreeFn = deps.activateWorktree ?? activateRemoteWorktree
   const openSidebarFn = deps.openSidebar ?? (() => openPluginSidebar('inbox'))
-  const openBrowserFn = deps.openBrowser ?? openUrlInBrowser
   const nowFn = deps.now ?? Date.now
 
   return async function activate(orca: OrcaWorkerApi): Promise<void> {
@@ -154,8 +149,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       counts: { decision: 0, review: 0, todo: 0, working: 0, archived: 0, escalated: 0, due: 0 },
       focusedWorkspace: null,
       escalationMinutes: settings.escalationMinutes,
-      pinSidebar: settings.pinSidebar,
-      webUrl: null
+      pinSidebar: settings.pinSidebar
     }
     let inFlightSync: Promise<InboxSnapshot> | null = null
     let lastWorkspaceId: string | null = null
@@ -193,11 +187,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       } catch {
         // Ignore when no panels are open
       }
-      try {
-        activeWebServer?.broadcast(clean)
-      } catch {
-        // Ignore web broadcast errors
-      }
     }
 
     async function recomputeFromCache(lastError: string | null = null): Promise<InboxSnapshot> {
@@ -208,8 +197,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         settings,
         focusedWorkspace: focused,
         now: nowFn(),
-        lastError,
-        webUrl: activeWebServer?.url ?? null
+        lastError
       })
       if (res.persistedChanged) {
         await savePersisted(res.persisted)
@@ -262,65 +250,119 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       return lastSnapshot.items.find((it) => it.id === itemId)
     }
 
-    async function resolveDesktopWorkspaceId(item: InboxItem): Promise<string | null> {
-      if (!item.environmentSelector) return item.workspaceId
+    /**
+     * Resolves an item to the exact `id` returned by Orca's `workspace.list`
+     * (e.g. `identity:wt2:...` or `folder:...`), matching across local, SSH and
+     * paired remote (`runtime:...`) hosts so `workspace.open` always succeeds.
+     */
+    async function resolveListedWorkspaceId(item: InboxItem): Promise<string | null> {
+      const fallback = item.workspaceIdentityKey
+        ? `identity:${item.workspaceIdentityKey}`
+        : item.workspaceId
       try {
         const res = await orca.host.call('workspace.list')
-        const runtimePrefix = `runtime:${item.environmentSelector}`
-        const candidates = res.workspaces.filter((w) => w.hostId === runtimePrefix)
-        const exact =
-          candidates.find((w) => item.workspaceId && w.id === item.workspaceId) ??
-          candidates.find(
-            (w) => item.botName && w.name.toLowerCase() === item.botName.toLowerCase()
-          ) ??
-          candidates.find(
-            (w) =>
-              item.worktreeName &&
-              w.name === item.worktreeName &&
-              (!item.project || w.project === item.project)
-          ) ??
-          candidates.find((w) => item.branch && w.branch === item.branch && w.project === item.project)
-        return exact?.id ?? item.workspaceId
+        const all = res.workspaces
+        const expectedHost = item.environmentSelector
+          ? `runtime:${item.environmentSelector}`
+          : item.hostId
+        const hostScoped = all.filter(
+          (w) =>
+            w.hostId === expectedHost ||
+            (expectedHost === 'local' && (w.hostId === null || w.hostId === 'local'))
+        )
+        const pools = hostScoped.length > 0 ? [hostScoped, all] : [all]
+
+        for (const pool of pools) {
+          if (item.workspaceIdentityKey) {
+            const byIdentity = pool.find((w) => w.id === `identity:${item.workspaceIdentityKey}`)
+            if (byIdentity) return byIdentity.id
+          }
+          if (item.workspaceId) {
+            const byId = pool.find((w) => w.id === item.workspaceId)
+            if (byId) return byId.id
+          }
+          if (item.workspacePath) {
+            const byPath = pool.find((w) => w.path === item.workspacePath)
+            if (byPath) return byPath.id
+          }
+          if (item.botName) {
+            const botLower = item.botName.toLowerCase()
+            const byBot = pool.find(
+              (w) =>
+                w.name.toLowerCase() === botLower ||
+                w.path.toLowerCase().endsWith(`/bots/${botLower}`)
+            )
+            if (byBot) return byBot.id
+          }
+          if (item.worktreeName) {
+            const byName = pool.find(
+              (w) =>
+                w.name === item.worktreeName && (!item.project || w.project === item.project)
+            )
+            if (byName) return byName.id
+          }
+          if (item.branch) {
+            const byBranch = pool.find(
+              (w) => w.branch === item.branch && (!item.project || w.project === item.project)
+            )
+            if (byBranch) return byBranch.id
+          }
+        }
+        return fallback
       } catch {
-        return item.workspaceId
+        return fallback
       }
     }
 
     async function handleOpenItem(itemId: string): Promise<{ ok: boolean; message?: string }> {
       const item = findItem(itemId)
       if (!item) return { ok: false, message: '未找到该条记录，可能已被清理' }
-      try {
-        const targetWorkspaceId = await resolveDesktopWorkspaceId(item)
+      const errors: string[] = []
 
-        if (item.botName && item.botChatId) {
-          if (targetWorkspaceId) {
-            await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId }).catch(() => {})
-          }
-          const res = await openBotChatFn(item.botName, item.botChatId, item.environmentSelector)
-          if (res.ok) return { ok: true }
-          if (targetWorkspaceId) {
-            await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId })
-            return { ok: true }
-          }
-          return { ok: false, message: res.error || '无法打开该 Bot 对话' }
-        }
-
-        if (item.terminalId && !item.environmentSelector) {
-          const focusRes = await orca.host
-            .call('terminal.focus', { terminalId: item.terminalId })
-            .catch(() => ({ focused: false }))
+      // 1) Try focusing exact terminal pane if it's a live local terminal agent
+      if (item.terminalId && !item.environmentSelector) {
+        try {
+          const focusRes = await orca.host.call('terminal.focus', { terminalId: item.terminalId })
           if (focusRes.focused) return { ok: true }
+        } catch (err) {
+          errors.push(`terminal.focus: ${err instanceof Error ? err.message : String(err)}`)
         }
-
-        if (targetWorkspaceId) {
-          await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId })
-          return { ok: true }
-        }
-
-        return { ok: false, message: '未找到可跳转的目标工作区或对话' }
-      } catch (err) {
-        return { ok: false, message: err instanceof Error ? err.message : String(err) }
       }
+
+      // 2) Open the owning workspace via Orca's live `workspace.list` id
+      const targetWorkspaceId = await resolveListedWorkspaceId(item)
+      let workspaceOpened = false
+      if (targetWorkspaceId) {
+        try {
+          await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId })
+          workspaceOpened = true
+        } catch (err) {
+          errors.push(`workspace.open(${targetWorkspaceId}): ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+
+      // 3) For Bot chats, also focus the exact chat tab inside the Bot home
+      if (item.botName && item.botChatId) {
+        const chatRes = await openBotChatFn(item.botName, item.botChatId, item.environmentSelector)
+        if (chatRes.ok) return { ok: true }
+        if (chatRes.error) errors.push(`bot chats open: ${chatRes.error}`)
+      }
+
+      if (workspaceOpened) return { ok: true }
+
+      // 4) Fallback for Git worktrees via CLI `worktree activate`
+      if (item.workspaceId && !item.workspaceId.startsWith('folder:')) {
+        const selector = item.workspaceIdentityKey
+          ? `identity:${item.workspaceIdentityKey}`
+          : `id:${item.workspaceId}`
+        const actRes = await activateWorktreeFn(selector, item.environmentSelector)
+        if (actRes.ok) return { ok: true }
+        if (actRes.error) errors.push(`worktree activate: ${actRes.error}`)
+      }
+
+      const detail = errors.length > 0 ? errors.join('；') : '未找到可跳转的目标工作区'
+      orca.log(`inbox.open failed for ${itemId}: ${detail}`)
+      return { ok: false, message: `无法直达：${detail}` }
     }
 
     async function handleReadFull(itemId: string): Promise<{ content: string; source: string }> {
@@ -484,48 +526,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       return await recomputeFromCache(null)
     }
 
-    async function ensureWebServer(): Promise<string | null> {
-      if (deps.disableBackgroundTimers) return null
-      if (activeWebServer) return activeWebServer.url
-      try {
-        activeWebServer = await startLocalWebServer(settings.webPort, {
-          getSnapshot: async (refresh) =>
-            refresh || lastSnapshot.updatedAt === 0 ? syncAll() : lastSnapshot,
-          openItem: handleOpenItem,
-          readFull: handleReadFull,
-          reply: handleReply,
-          decide: handleDecide,
-          setState: handleSetState,
-          setNote: handleSetNote,
-          todoAdd: handleTodoAdd,
-          todoDelete: handleTodoDelete,
-          setPinSidebar: handleSetPinSidebar
-        })
-        orca.log(`local standalone dashboard listening at ${activeWebServer.url}`)
-        return activeWebServer.url
-      } catch (err) {
-        orca.log(`web server start failed: ${err instanceof Error ? err.message : String(err)}`)
-        return null
-      }
-    }
-
-    async function handleOpenWebWindow(): Promise<{ ok: boolean; url: string | null; message?: string }> {
-      const url = await ensureWebServer()
-      if (!url) {
-        return { ok: false, url: null, message: '独立看板服务启动失败' }
-      }
-      try {
-        await openBrowserFn(url)
-        return { ok: true, url }
-      } catch (err) {
-        return {
-          ok: false,
-          url,
-          message: `已启动看板 ${url}，但自动拉起浏览器失败：${err instanceof Error ? err.message : String(err)}`
-        }
-      }
-    }
-
     // Panel RPC handlers
     orca.panels.handle('inbox.snapshot', async (input) => {
       if (input?.refresh || lastSnapshot.updatedAt === 0) {
@@ -556,7 +556,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
     })
     orca.panels.handle('inbox.todoDelete', ({ todoId }) => handleTodoDelete(todoId))
     orca.panels.handle('inbox.setPinSidebar', ({ pinned }) => handleSetPinSidebar(pinned))
-    orca.panels.handle('inbox.openWebWindow', () => handleOpenWebWindow())
 
     // Commands
     orca.commands.register('attentionInbox.open', async () => {
@@ -567,11 +566,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       }
       void syncAll()
       return '已打开专注收件箱'
-    })
-
-    orca.commands.register('attentionInbox.openWindow', async () => {
-      const res = await handleOpenWebWindow()
-      return res.ok ? `已在独立窗口打开：${res.url}` : res.message || '打开失败'
     })
 
     orca.commands.register('attentionInbox.refresh', async () => {
@@ -614,7 +608,6 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
     if (persisted.initializedAt === null) {
       persisted = createEmptyPersistedState()
     }
-    await ensureWebServer()
     void syncAll()
     restartPollTimer()
   }
@@ -622,7 +615,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
 
 export default createWorkerActivator()
 
-export async function deactivate(): Promise<void> {
+export function deactivate(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
@@ -634,10 +627,5 @@ export async function deactivate(): Promise<void> {
   if (pinTimer) {
     clearTimeout(pinTimer)
     pinTimer = null
-  }
-  if (activeWebServer) {
-    const srv = activeWebServer
-    activeWebServer = null
-    await srv.close()
   }
 }

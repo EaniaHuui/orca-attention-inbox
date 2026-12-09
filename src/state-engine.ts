@@ -15,7 +15,6 @@ import type {
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   pinSidebar: true,
-  webPort: 47890,
   pollIntervalSec: 20,
   escalationMinutes: 30,
   notifyOnDecision: true,
@@ -185,7 +184,6 @@ export function reconcileInbox(params: {
   focusedWorkspace: ActiveWorkspaceContext | null
   now: number
   lastError?: string | null
-  webUrl?: string | null
 }): ReconcileResult {
   const { raw, settings, focusedWorkspace, now } = params
   const persisted: PersistedState = {
@@ -226,6 +224,8 @@ export function reconcileInbox(params: {
     worktreeName: string | null
     branch: string | null
     workspaceId: string | null
+    workspaceIdentityKey?: string | null
+    workspacePath?: string | null
     botName: string | null
     botChatId: string | null
     botItemUid: string | null
@@ -255,10 +255,17 @@ export function reconcileInbox(params: {
 
   // Index bot chats by (hostId, botName, chatId) so botHome workspace agents merge cleanly
   const botChatMap = new Map<string, RawDiscoveryBundle['botChats'][number]>()
-  const botHomeWorkspaceByBot = new Map<string, string>()
+  const botHomeWorkspaceByBot = new Map<
+    string,
+    { workspaceId: string; identityKey?: string | null; path?: string | null }
+  >()
   for (const ws of raw.workspaces) {
     if (ws.botHome && ws.botName) {
-      botHomeWorkspaceByBot.set(`${ws.hostId}::${ws.botName.toLowerCase()}`, ws.workspaceId)
+      botHomeWorkspaceByBot.set(`${ws.hostId}::${ws.botName.toLowerCase()}`, {
+        workspaceId: ws.workspaceId,
+        identityKey: ws.identityKey ?? null,
+        path: ws.path ?? null
+      })
     }
   }
   for (const bc of raw.botChats) {
@@ -324,6 +331,8 @@ export function reconcileInbox(params: {
         worktreeName: isBot ? null : ws.displayName,
         branch: ws.branch,
         workspaceId: ws.workspaceId,
+        workspaceIdentityKey: ws.identityKey ?? null,
+        workspacePath: ws.path ?? null,
         botName: ws.botName,
         botChatId: isBot ? matchedBotChat?.chatId || ag.orcaSessionId : null,
         botItemUid: null,
@@ -357,6 +366,8 @@ export function reconcileInbox(params: {
           worktreeName: isBot ? null : ws.displayName,
           branch: ws.branch,
           workspaceId: ws.workspaceId,
+          workspaceIdentityKey: ws.identityKey ?? null,
+          workspacePath: ws.path ?? null,
           botName: ws.botName,
           botChatId: isBot ? child.orcaSessionId : null,
           botItemUid: null,
@@ -388,7 +399,7 @@ export function reconcileInbox(params: {
     const key = `${bc.hostId}::${bc.botName.toLowerCase()}::${bc.chatId}`
     if (mergedBotChatKeys.has(key)) continue
 
-    const botWsId = botHomeWorkspaceByBot.get(`${bc.hostId}::${bc.botName.toLowerCase()}`) ?? null
+    const botWs = botHomeWorkspaceByBot.get(`${bc.hostId}::${bc.botName.toLowerCase()}`) ?? null
     candidates.push({
       id: `bot-chat:${bc.hostId}:${bc.botName}:${bc.chatId}`,
       sourceKind: 'bot-chat',
@@ -398,7 +409,9 @@ export function reconcileInbox(params: {
       project: `Bot · ${bc.botName}`,
       worktreeName: null,
       branch: null,
-      workspaceId: botWsId,
+      workspaceId: botWs?.workspaceId ?? null,
+      workspaceIdentityKey: botWs?.identityKey ?? null,
+      workspacePath: botWs?.path ?? null,
       botName: bc.botName,
       botChatId: bc.chatId,
       botItemUid: null,
@@ -423,7 +436,7 @@ export function reconcileInbox(params: {
   // 3) Add Bot structured `needs_you` decision items
   for (const bd of raw.botDecisions) {
     if (isIgnored(ignored, bd.botName, `Bot · ${bd.botName}`)) continue
-    const botWsId = botHomeWorkspaceByBot.get(`${bd.hostId}::${bd.botName.toLowerCase()}`) ?? null
+    const botWs = botHomeWorkspaceByBot.get(`${bd.hostId}::${bd.botName.toLowerCase()}`) ?? null
     candidates.push({
       id: `bot-decision:${bd.hostId}:${bd.uid}`,
       sourceKind: 'bot-decision',
@@ -433,7 +446,9 @@ export function reconcileInbox(params: {
       project: `Bot · ${bd.botName}`,
       worktreeName: null,
       branch: null,
-      workspaceId: botWsId,
+      workspaceId: botWs?.workspaceId ?? null,
+      workspaceIdentityKey: botWs?.identityKey ?? null,
+      workspacePath: botWs?.path ?? null,
       botName: bd.botName,
       botChatId: bd.chatId || null,
       botItemUid: bd.uid,
@@ -638,6 +653,8 @@ export function reconcileInbox(params: {
       worktreeName: c.worktreeName,
       branch: c.branch,
       workspaceId: c.workspaceId,
+      workspaceIdentityKey: c.workspaceIdentityKey ?? null,
+      workspacePath: c.workspacePath ?? null,
       botName: c.botName,
       botChatId: c.botChatId,
       botItemUid: c.botItemUid,
@@ -703,8 +720,7 @@ export function reconcileInbox(params: {
       counts,
       focusedWorkspace,
       escalationMinutes: settings.escalationMinutes,
-      pinSidebar: settings.pinSidebar,
-      webUrl: params.webUrl ?? null
+      pinSidebar: settings.pinSidebar
     },
     persisted,
     persistedChanged,

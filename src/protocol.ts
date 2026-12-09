@@ -69,10 +69,6 @@ declare module 'orca' {
       input: { pinned: boolean }
       output: InboxSnapshot
     }
-    'inbox.openWebWindow': {
-      input?: Record<string, never>
-      output: { ok: boolean; url: string | null; message?: string }
-    }
   }
 
   interface PluginPanelEvents {

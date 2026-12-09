@@ -102,19 +102,6 @@ async function handleTogglePin(): Promise<void> {
   )
 }
 
-async function handleOpenWebWindow(): Promise<void> {
-  try {
-    const res = await plugin.request('inbox.openWebWindow', {})
-    if (!res.ok) {
-      showFeedback('danger', res.message || '打开独立看板失败')
-    } else if (res.url) {
-      showFeedback('success', `已在独立窗口打开看板（${res.url}）`)
-    }
-  } catch (err) {
-    showFeedback('danger', `打开独立窗口失败：${err instanceof Error ? err.message : String(err)}`)
-  }
-}
-
 async function handleOpen(item: InboxItem): Promise<void> {
   const res = await plugin.request('inbox.open', { itemId: item.id })
   if (!res.ok && res.message) {
@@ -749,14 +736,6 @@ export default function Panel() {
           >
             {pinned ? '📌 已钉住' : '📌 钉住'}
           </Button>
-          <IconButton
-            icon="open-external"
-            label="独立窗口"
-            tooltip="在独立浏览器窗口打开实时看板（彻底脱离右侧栏切换）"
-            size="xs"
-            variant="outline"
-            onPress={() => handleOpenWebWindow()}
-          />
           <IconButton
             icon="add"
             label="记待办"

@@ -13,7 +13,6 @@ function makeBusySnapshot(): InboxSnapshot {
     lastError: null,
     escalationMinutes: 30,
     pinSidebar: true,
-    webUrl: 'http://127.0.0.1:47890',
     focusedWorkspace: {
       workspaceId: 'ws-demo-app',
       displayName: 'demo-app',
@@ -208,10 +207,6 @@ test('renders busy inbox queue, submits Bot decision, and adds a custom todo', a
       'inbox.setPinSidebar': (input: unknown) => ({
         ...snap,
         pinSidebar: (input as { pinned: boolean }).pinned
-      }),
-      'inbox.openWebWindow': () => ({
-        ok: true,
-        url: 'http://127.0.0.1:47890'
       })
     }
   })

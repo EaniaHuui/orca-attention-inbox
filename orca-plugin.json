@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "attention-inbox",
   "name": "专注收件箱",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "统一聚合跨机器项目、Worktree、原生聊天、Bot 多会话与待拍板决策，提供防遗忘持久化验收队列与待办提醒。",
   "license": "MIT",
   "author": {
@@ -43,11 +43,6 @@
         "when": "global"
       },
       {
-        "id": "attentionInbox.openWindow",
-        "title": "专注收件箱：在独立窗口打开",
-        "when": "global"
-      },
-      {
         "id": "attentionInbox.refresh",
         "title": "专注收件箱：立即刷新全部机器与 Bot",
         "when": "global"
@@ -57,11 +52,6 @@
       {
         "command": "attentionInbox.open",
         "key": "Mod+Alt+I",
-        "when": "global"
-      },
-      {
-        "command": "attentionInbox.openWindow",
-        "key": "Mod+Alt+Shift+I",
         "when": "global"
       }
     ],
@@ -86,15 +76,6 @@
         "description": "开启后，在 Orca 切换不同项目、Worktree 或 Bot 时自动把右侧栏保持在「专注收件箱」。",
         "type": "boolean",
         "default": true
-      },
-      {
-        "key": "webPort",
-        "title": "独立窗口本地端口",
-        "description": "本机独立看板服务监听的 127.0.0.1 端口（若被占用会自动顺延空闲端口）。",
-        "type": "integer",
-        "default": 47890,
-        "minimum": 1024,
-        "maximum": 65535
       },
       {
         "key": "pollIntervalSec",

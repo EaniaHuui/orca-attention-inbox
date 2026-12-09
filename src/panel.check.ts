@@ -9,7 +9,6 @@ const busySnapshot: InboxSnapshot = {
   lastError: null,
   escalationMinutes: 30,
   pinSidebar: true,
-  webUrl: 'http://127.0.0.1:47890',
   focusedWorkspace: {
     workspaceId: 'ws-demo-app',
     displayName: 'demo-app',
@@ -285,7 +284,6 @@ const emptySnapshot: InboxSnapshot = {
   lastError: null,
   escalationMinutes: 30,
   pinSidebar: true,
-  webUrl: 'http://127.0.0.1:47890',
   focusedWorkspace: null,
   hosts: [{ id: 'local', name: 'MacBook-Pro', kind: 'local', status: 'online' }],
   counts: { decision: 0, review: 0, todo: 0, working: 0, archived: 0, escalated: 0, due: 0 },
