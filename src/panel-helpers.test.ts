@@ -1,8 +1,11 @@
 import { assert, test } from 'orca/testing'
 import {
+  cleanBranchName,
   compactMarkdownPreview,
   computeSmartHeadline,
   filterInboxItems,
+  formatAgentBadge,
+  formatWorkspaceLocation,
   groupItemsByOwner
 } from './panel-helpers'
 import type { InboxItem } from './types'
@@ -78,4 +81,28 @@ test('filterInboxItems and groupItemsByOwner filter by source/host and group cle
   assert.equal(filterInboxItems(items, { query: '', source: 'bots', hostId: 'all' }).length, 1)
   assert.equal(filterInboxItems(items, { query: '', source: 'all', hostId: 'env:linux-1' }).length, 1)
   assert.equal(groupItemsByOwner(items).length, 2)
+})
+
+test('formatWorkspaceLocation deduplicates case-only worktree names, strips refs/heads, and splits multi-worktree groups', () => {
+  assert.equal(cleanBranchName('refs/heads/main'), 'main')
+  assert.equal(formatAgentBadge('antigravity'), 'AGY')
+  assert.equal(formatAgentBadge('claude'), 'Claude')
+
+  const sameCase = formatWorkspaceLocation(
+    makeItem({ project: 'document', worktreeName: 'Document', branch: 'refs/heads/main' })
+  )
+  assert.equal(sameCase.primary, 'document')
+  assert.equal(sameCase.secondary, 'main')
+
+  const distinctWt = formatWorkspaceLocation(
+    makeItem({ project: 'orca', worktreeName: 'feat-ui', branch: 'refs/heads/feat/ui' })
+  )
+  assert.equal(distinctWt.primary, 'orca')
+  assert.equal(distinctWt.secondary, 'feat-ui')
+
+  const groups = groupItemsByOwner([
+    makeItem({ id: 'a', project: 'orca', worktreeName: 'orca', branch: 'refs/heads/main' }),
+    makeItem({ id: 'b', project: 'orca', worktreeName: 'feat-ui', branch: 'refs/heads/feat/ui' })
+  ])
+  assert.equal(groups.length, 2)
 })

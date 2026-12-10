@@ -101,17 +101,83 @@ export function compactMarkdownPreview(raw: string, maxLines = 4, maxChars = 240
   return truncated && !result.endsWith('…') ? `${result}\n…` : result
 }
 
-export function formatOwnerLabel(item: InboxItem): string {
+export function cleanBranchName(branch: string | null | undefined): string {
+  if (!branch) return ''
+  return branch.trim().replace(/^refs\/heads\//, '')
+}
+
+export function formatAgentBadge(agentType: string | null | undefined): string {
+  if (!agentType) return ''
+  const low = agentType.trim().toLowerCase()
+  if (!low || low === 'agent' || low === 'bot') return ''
+  if (low === 'claude' || low === 'claude-code') return 'Claude'
+  if (low === 'antigravity') return 'AGY'
+  if (low === 'codex') return 'Codex'
+  if (low === 'gemini') return 'Gemini'
+  if (low === 'opencode') return 'OpenCode'
+  return agentType.trim()
+}
+
+export interface WorkspaceLocation {
+  primary: string
+  secondary: string
+  isBot: boolean
+  isTodo: boolean
+}
+
+export function formatWorkspaceLocation(item: InboxItem): WorkspaceLocation {
   if (item.sourceKind === 'bot-chat' || item.sourceKind === 'bot-decision') {
-    return `Bot · ${item.botName || item.project}`
+    return {
+      primary: item.botName || item.project.replace(/^Bot\s*·\s*/, ''),
+      secondary: '',
+      isBot: true,
+      isTodo: false
+    }
   }
   if (item.sourceKind === 'custom-todo') {
-    return item.botName ? `Bot · ${item.botName}` : item.project || '个人待办'
+    const cleanProj = (item.project || '个人待办').replace(/^Bot\s*·\s*/, '')
+    return {
+      primary: item.botName || cleanProj,
+      secondary: item.botName ? '' : '',
+      isBot: Boolean(item.botName),
+      isTodo: !item.botName
+    }
   }
-  if (item.worktreeName && item.worktreeName !== item.project) {
-    return `${item.project} / ${item.worktreeName}`
+
+  const project = (item.project || '未分组').trim()
+  const worktree = (item.worktreeName || '').trim()
+  const branch = cleanBranchName(item.branch)
+
+  const worktreeDistinct = Boolean(worktree && worktree.toLowerCase() !== project.toLowerCase())
+  const branchDistinct = Boolean(
+    branch &&
+      branch.toLowerCase() !== project.toLowerCase() &&
+      (!worktreeDistinct ||
+        branch.toLowerCase().replace(/\//g, '-') !== worktree.toLowerCase().replace(/\//g, '-'))
+  )
+
+  let secondary = ''
+  if (worktreeDistinct && branchDistinct) {
+    secondary = `${worktree} · ${branch}`
+  } else if (worktreeDistinct) {
+    secondary = worktree
+  } else if (branch) {
+    secondary = branch
   }
-  return item.project
+
+  return {
+    primary: project,
+    secondary,
+    isBot: false,
+    isTodo: false
+  }
+}
+
+export function formatOwnerLabel(item: InboxItem): string {
+  const loc = formatWorkspaceLocation(item)
+  if (loc.isBot) return `Bot · ${loc.primary}`
+  if (loc.secondary) return `${loc.primary} › ${loc.secondary}`
+  return loc.primary
 }
 
 export function filterInboxItems(
@@ -156,9 +222,12 @@ export function filterInboxItems(
 
 export interface ProjectGroup {
   key: string
+  hostId: string
   hostName: string
   project: string
+  secondary: string
   isBot: boolean
+  isTodo: boolean
   decisionCount: number
   reviewCount: number
   todoCount: number
@@ -171,14 +240,23 @@ export function groupItemsByOwner(items: readonly InboxItem[]): ProjectGroup[] {
   const map = new Map<string, ProjectGroup>()
 
   for (const item of active) {
-    const key = `${item.hostId}::${item.project}`
+    const loc = formatWorkspaceLocation(item)
+    const wsKey = loc.isBot
+      ? `bot:${loc.primary.toLowerCase()}`
+      : loc.isTodo
+        ? `todo:${loc.primary.toLowerCase()}`
+        : `ws:${loc.primary.toLowerCase()}::${(item.worktreeName || '').trim().toLowerCase()}::${cleanBranchName(item.branch).toLowerCase()}`
+    const key = `${item.hostId}::${wsKey}`
     let group = map.get(key)
     if (!group) {
       group = {
         key,
+        hostId: item.hostId,
         hostName: item.hostName,
-        project: item.project,
-        isBot: item.sourceKind === 'bot-chat' || item.sourceKind === 'bot-decision',
+        project: loc.primary,
+        secondary: loc.secondary,
+        isBot: loc.isBot,
+        isTodo: loc.isTodo,
         decisionCount: 0,
         reviewCount: 0,
         todoCount: 0,
@@ -198,7 +276,10 @@ export function groupItemsByOwner(items: readonly InboxItem[]): ProjectGroup[] {
     if (a.decisionCount !== b.decisionCount) return b.decisionCount - a.decisionCount
     if (a.reviewCount !== b.reviewCount) return b.reviewCount - a.reviewCount
     if (a.todoCount !== b.todoCount) return b.todoCount - a.todoCount
-    return a.project.localeCompare(b.project, 'zh-CN')
+    if (a.isBot !== b.isBot) return a.isBot ? 1 : -1
+    const p = a.project.localeCompare(b.project, 'zh-CN')
+    if (p !== 0) return p
+    return a.secondary.localeCompare(b.secondary, 'zh-CN')
   })
 }
 

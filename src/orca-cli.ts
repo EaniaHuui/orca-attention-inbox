@@ -122,6 +122,12 @@ function normalizeAgentState(raw: unknown): AgentRunState {
   return 'idle'
 }
 
+function cleanBranchName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw.trim().replace(/^refs\/heads\//, '')
+  return cleaned || null
+}
+
 function cleanSingleLine(raw: unknown, maxLen = 220): string {
   if (typeof raw !== 'string') return ''
   const compact = raw.replace(/\s+/g, ' ').trim()
@@ -235,6 +241,9 @@ interface RawCliWorktree {
     mainAgent?: {
       state?: string
       stateStartedAt?: number
+    } | null
+    activity?: {
+      title?: string | null
     } | null
   }>
 }
@@ -369,6 +378,21 @@ async function discoverSingleRuntime(
         a.updatedAt ?? extra?.updatedAt ?? wt.lastActivityAt ?? Date.now()
       const stateStartedAt = a.mainAgent?.stateStartedAt ?? updatedAt
 
+      const convName = a.conversationName?.trim() || ''
+      const actTitle = a.activity?.title?.trim() || ''
+      const wsOwnerName = (wt.bot || wt.displayName || '').trim().toLowerCase()
+      const convRepeatsOwner = Boolean(convName && wsOwnerName && convName.toLowerCase() === wsOwnerName)
+      const resolvedTitle =
+        (!convRepeatsOwner && convName) ||
+        actTitle ||
+        a.taskTitle?.trim() ||
+        a.displayName?.trim() ||
+        extra?.title?.trim() ||
+        convName ||
+        wt.displayName ||
+        wt.repo ||
+        '未命名会话'
+
       agents.push({
         paneKey,
         orcaSessionId: sessionId,
@@ -377,14 +401,7 @@ async function discoverSingleRuntime(
         state,
         agentType: a.agentType || extra?.agent || 'agent',
         sessionKind: kind,
-        title:
-          a.conversationName ||
-          a.taskTitle ||
-          a.displayName ||
-          extra?.title ||
-          wt.displayName ||
-          wt.repo ||
-          '未命名会话',
+        title: resolvedTitle,
         prompt: cleanSingleLine(a.prompt, 240),
         lastAssistantMessage: cleanMarkdownPreview(
           a.lastAssistantMessage ?? extra?.lastAssistantMessage,
@@ -405,7 +422,7 @@ async function discoverSingleRuntime(
       environmentSelector: envSelector,
       repo: wt.repo || wt.displayName || '未分组',
       displayName: wt.displayName || wt.repo || wtId,
-      branch: wt.branch || null,
+      branch: cleanBranchName(wt.branch),
       unread: wt.unread === true,
       lastActivityAt: wt.lastActivityAt ?? 0,
       botName: wt.bot || null,
