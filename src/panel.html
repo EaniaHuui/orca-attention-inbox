@@ -237,14 +237,18 @@
     .btn-primary:hover { opacity: 0.88; background: var(--fg); border-color: transparent; }
     .btn-danger-text { color: var(--sig-red); }
 
-    /* Quiet Feedback Toast */
+    /* Quiet Feedback Toast (sticky so errors/hints stay visible when scrolled) */
     .toast {
+      position: sticky;
+      top: 4px;
+      z-index: 10;
       font-size: 11.5px;
       color: var(--fg);
-      background: var(--card);
+      background: var(--popover);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 5px 8px;
+      padding: 6px 8px;
+      box-shadow: var(--shadow-float);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1538,12 +1542,18 @@
           const res = await orca.plugin.request('inbox.open', { itemId: cardId });
           if (!res.ok) {
             setFeedback('danger', res.message || '跳转失败');
-          } else if (res.snapshot) {
-            state.snapshot = res.snapshot;
-            if (state.expandedId === cardId && !res.snapshot.items.some(i => i.id === cardId && i.bucket !== 'archived')) {
-              state.expandedId = null;
+          } else {
+            if (res.snapshot) {
+              state.snapshot = res.snapshot;
+              if (state.expandedId === cardId && !res.snapshot.items.some(i => i.id === cardId && i.bucket !== 'archived')) {
+                state.expandedId = null;
+              }
             }
-            render();
+            if (res.message) {
+              setFeedback('info', res.message);
+            } else {
+              render();
+            }
           }
         } catch (err) {
           setFeedback('danger', err && err.message ? err.message : String(err));

@@ -43,7 +43,11 @@ export interface WorkerDeps {
   readSession?: (sessionId: string, env?: string) => Promise<string>
   readBotItem?: (uid: string, env?: string) => Promise<string>
   sendChat?: (sessionId: string, text: string, env?: string) => Promise<{ ok: boolean; error?: string }>
-  openBotChat?: (botName: string, chatId: string, env?: string) => Promise<{ ok: boolean; error?: string }>
+  openBotChat?: (
+    botName: string,
+    chatId: string,
+    env?: string
+  ) => Promise<{ ok: boolean; result?: { focused?: boolean }; error?: string }>
   activateWorktree?: (selector: string, env?: string) => Promise<{ ok: boolean; error?: string }>
   openSidebar?: () => Promise<{ ok: boolean; error?: string } | void>
   now?: () => number
@@ -319,73 +323,138 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       return lastSnapshot.items.find((it) => it.id === itemId)
     }
 
+    function normPath(p: string | null | undefined): string {
+      return (p || '').trim().replace(/[\\/]+$/, '').toLowerCase()
+    }
+
+    function normBranch(b: string | null | undefined): string {
+      return (b || '').trim().replace(/^refs\/heads\//, '').toLowerCase()
+    }
+
+    function identityUuidSuffix(key: string | null | undefined): string | null {
+      if (!key) return null
+      const clean = key.replace(/^identity:/, '')
+      const parts = clean.split(':')
+      if (parts.length >= 3) {
+        const tail = parts[parts.length - 1]?.trim()
+        if (tail && tail.length >= 8) return tail
+      }
+      return null
+    }
+
     /**
      * Resolves an item to the exact `id` returned by Orca's `workspace.list`
      * (e.g. `identity:wt2:...` or `folder:...`), matching across local, SSH and
-     * paired remote (`runtime:...`) hosts so `workspace.open` always succeeds.
+     * paired remote (`runtime:...`) hosts so `workspace.open` always targets the right machine.
      */
-    async function resolveListedWorkspaceId(item: InboxItem): Promise<string | null> {
+    async function resolveListedWorkspaceId(item: InboxItem): Promise<{
+      id: string | null
+      listedCount: number
+      matchedHostPool: number
+      listFailed: boolean
+    }> {
       const fallback = item.workspaceIdentityKey
         ? `identity:${item.workspaceIdentityKey}`
         : item.workspaceId
       try {
         const res = await orca.host.call('workspace.list')
         const all = res.workspaces
-        const expectedHost = item.environmentSelector
-          ? `runtime:${item.environmentSelector}`
-          : item.hostId
-        const hostScoped = all.filter(
-          (w) =>
-            w.hostId === expectedHost ||
-            (expectedHost === 'local' && (w.hostId === null || w.hostId === 'local'))
-        )
-        const pools = hostScoped.length > 0 ? [hostScoped, all] : [all]
+        const isRemoteEnv = Boolean(item.environmentSelector)
+        const isSsh = !isRemoteEnv && item.hostId.startsWith('ssh:')
+
+        let pools: Array<typeof all>
+        if (isRemoteEnv) {
+          const exactRuntimeIds = new Set<string>()
+          if (item.remoteRuntimeId) exactRuntimeIds.add(`runtime:${item.remoteRuntimeId}`)
+          if (item.environmentSelector) exactRuntimeIds.add(`runtime:${item.environmentSelector}`)
+          const exactPool = all.filter((w) => w.hostId !== null && exactRuntimeIds.has(w.hostId))
+          const anyRuntimePool = all.filter((w) => w.hostId !== null && w.hostId.startsWith('runtime:'))
+          pools = [exactPool, anyRuntimePool].filter((p) => p.length > 0)
+        } else if (isSsh) {
+          const sshPool = all.filter((w) => w.hostId === item.hostId)
+          pools = sshPool.length > 0 ? [sshPool] : []
+        } else {
+          const localPool = all.filter((w) => w.hostId === null || w.hostId === 'local')
+          pools = localPool.length > 0 ? [localPool, all] : [all]
+        }
+
+        const targetPath = normPath(item.workspacePath)
+        const targetIdSuffix = identityUuidSuffix(item.workspaceIdentityKey)
+        const targetBot = item.botName?.trim().toLowerCase() || ''
+        const targetProject = item.project.replace(/^Bot\s*·\s*/i, '').trim().toLowerCase()
+        const targetWorktree = (item.worktreeName || targetProject).trim().toLowerCase()
+        const targetBranch = normBranch(item.branch)
 
         for (const pool of pools) {
           if (item.workspaceIdentityKey) {
-            const byIdentity = pool.find((w) => w.id === `identity:${item.workspaceIdentityKey}`)
-            if (byIdentity) return byIdentity.id
+            const exactId = `identity:${item.workspaceIdentityKey.replace(/^identity:/, '')}`
+            const byIdentity = pool.find((w) => w.id === exactId)
+            if (byIdentity) return { id: byIdentity.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
+          }
+          if (targetIdSuffix) {
+            const bySuffix = pool.find((w) => w.id.endsWith(`:${targetIdSuffix}`))
+            if (bySuffix) return { id: bySuffix.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
           }
           if (item.workspaceId) {
             const byId = pool.find((w) => w.id === item.workspaceId)
-            if (byId) return byId.id
+            if (byId) return { id: byId.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
           }
-          if (item.workspacePath) {
-            const byPath = pool.find((w) => w.path === item.workspacePath)
-            if (byPath) return byPath.id
+          if (targetPath) {
+            const byPath = pool.find((w) => normPath(w.path) === targetPath)
+            if (byPath) return { id: byPath.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
           }
-          if (item.botName) {
-            const botLower = item.botName.toLowerCase()
-            const byBot = pool.find(
-              (w) =>
-                w.name.toLowerCase() === botLower ||
-                w.path.toLowerCase().endsWith(`/bots/${botLower}`)
+          if (targetBot) {
+            const byBotFolder = pool.find(
+              (w) => w.kind === 'folder' && w.name.trim().toLowerCase() === targetBot
             )
-            if (byBot) return byBot.id
-          }
-          if (item.worktreeName) {
-            const byName = pool.find(
+            if (byBotFolder) return { id: byBotFolder.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
+            const byBotAny = pool.find(
               (w) =>
-                w.name === item.worktreeName && (!item.project || w.project === item.project)
+                w.name.trim().toLowerCase() === targetBot ||
+                normPath(w.path).endsWith(`/bots/${targetBot}`)
             )
-            if (byName) return byName.id
+            if (byBotAny) return { id: byBotAny.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
           }
-          if (item.branch) {
+          if (targetWorktree) {
+            // Folder workspaces have w.project === null in Orca's workspace.list!
+            const byFolder = pool.find(
+              (w) => w.kind === 'folder' && w.name.trim().toLowerCase() === targetWorktree
+            )
+            if (byFolder) return { id: byFolder.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
+
+            const byWorktree = pool.find(
+              (w) =>
+                w.name.trim().toLowerCase() === targetWorktree &&
+                (!targetProject || !w.project || w.project.trim().toLowerCase() === targetProject)
+            )
+            if (byWorktree) return { id: byWorktree.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
+          }
+          if (targetBranch) {
             const byBranch = pool.find(
-              (w) => w.branch === item.branch && (!item.project || w.project === item.project)
+              (w) =>
+                normBranch(w.branch) === targetBranch &&
+                (!targetProject || !w.project || w.project.trim().toLowerCase() === targetProject)
             )
-            if (byBranch) return byBranch.id
+            if (byBranch) return { id: byBranch.id, listedCount: all.length, matchedHostPool: pool.length, listFailed: false }
           }
         }
-        return fallback
+
+        // If workspace.list succeeded with entries and we found no match, do NOT return a stale cross-host ID
+        return {
+          id: all.length === 0 ? fallback : null,
+          listedCount: all.length,
+          matchedHostPool: pools[0]?.length ?? 0,
+          listFailed: false
+        }
       } catch {
-        return fallback
+        return { id: fallback, listedCount: 0, matchedHostPool: 0, listFailed: true }
       }
     }
 
     async function finishOpenSuccess(
-      item: InboxItem
-    ): Promise<{ ok: true; snapshot?: InboxSnapshot }> {
+      item: InboxItem,
+      message?: string
+    ): Promise<{ ok: true; message?: string; snapshot?: InboxSnapshot }> {
       // Keep right sidebar pinned on Attention Inbox after jumping to the target workspace
       if (settings.pinSidebar) {
         triggerPinFollow(120)
@@ -401,9 +470,9 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         )
         await savePersisted(next)
         const snap = await recomputeFromCache(null)
-        return { ok: true, snapshot: snap }
+        return { ok: true, ...(message ? { message } : {}), snapshot: snap }
       }
-      return { ok: true }
+      return message ? { ok: true, message } : { ok: true }
     }
 
     async function handleOpenItem(
@@ -412,6 +481,7 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
       const item = findItem(itemId)
       if (!item) return { ok: false, message: '未找到该条记录，可能已被清理' }
       const errors: string[] = []
+      const beforeCtx = await orca.host.call('workspace.readContext').catch(() => null)
 
       // 1) Try focusing exact terminal pane if it's a live local terminal agent
       if (item.terminalId && !item.environmentSelector) {
@@ -423,40 +493,61 @@ export function createWorkerActivator(deps: WorkerDeps = {}) {
         }
       }
 
-      // 2) Open the owning workspace via Orca's live `workspace.list` id
-      const targetWorkspaceId = await resolveListedWorkspaceId(item)
-      let workspaceOpened = false
-      if (targetWorkspaceId) {
-        try {
-          await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId })
-          workspaceOpened = true
-        } catch (err) {
-          errors.push(`workspace.open(${targetWorkspaceId}): ${err instanceof Error ? err.message : String(err)}`)
+      // 2) For local Bot chats, `bot chats open --focus` opens the Bot home AND focuses the exact chat tab
+      if (item.botName && item.botChatId && !item.environmentSelector) {
+        const chatRes = await openBotChatFn(item.botName, item.botChatId)
+        if (chatRes.ok && chatRes.result?.focused !== false) {
+          return await finishOpenSuccess(item)
         }
-      }
-
-      // 3) For Bot chats, also focus the exact chat tab inside the Bot home
-      if (item.botName && item.botChatId) {
-        const chatRes = await openBotChatFn(item.botName, item.botChatId, item.environmentSelector)
-        if (chatRes.ok) return await finishOpenSuccess(item)
         if (chatRes.error) errors.push(`bot chats open: ${chatRes.error}`)
       }
 
-      if (workspaceOpened) return await finishOpenSuccess(item)
+      // 3) Open the owning workspace via Orca's live `workspace.list` id
+      const resolved = await resolveListedWorkspaceId(item)
+      let workspaceOpened = false
+      if (resolved.id) {
+        try {
+          await orca.host.call('workspace.open', { workspaceId: resolved.id })
+          workspaceOpened = true
+        } catch (err) {
+          errors.push(`workspace.open(${resolved.id}): ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
 
-      // 4) Fallback for Git worktrees via CLI `worktree activate`
-      if (item.workspaceId && !item.workspaceId.startsWith('folder:')) {
+      if (workspaceOpened) {
+        const alreadyInWorkspace =
+          beforeCtx?.workspaceId &&
+          resolved.id &&
+          beforeCtx.workspaceId === resolved.id
+        const hint =
+          alreadyInWorkspace && item.sessionKind === 'chat' && !item.botName
+            ? `已在当前工作区，请点击顶部「${item.title.slice(0, 18)}${item.title.length > 18 ? '…' : ''}」标签页`
+            : undefined
+        return await finishOpenSuccess(item, hint)
+      }
+
+      // 4) Local-only Git worktree fallback via CLI `worktree activate`
+      // (Never call remote `--environment` worktree activate as a fake local jump: it moves the remote host, not this window.)
+      if (!item.environmentSelector && item.workspaceId && !item.workspaceId.startsWith('folder:')) {
         const selector = item.workspaceIdentityKey
           ? `identity:${item.workspaceIdentityKey}`
           : `id:${item.workspaceId}`
-        const actRes = await activateWorktreeFn(selector, item.environmentSelector)
+        const actRes = await activateWorktreeFn(selector)
         if (actRes.ok) return await finishOpenSuccess(item)
         if (actRes.error) errors.push(`worktree activate: ${actRes.error}`)
       }
 
-      const detail = errors.length > 0 ? errors.join('；') : '未找到可跳转的目标工作区'
-      orca.log(`inbox.open failed for ${itemId}: ${detail}`)
-      return { ok: false, message: `无法直达：${detail}` }
+      const diag = `host=${item.hostId} env=${item.environmentSelector ?? '-'} rt=${item.remoteRuntimeId ?? '-'} ws=${item.workspaceId ?? '-'} path=${item.workspacePath ?? '-'} listed=${resolved.listedCount} hostPool=${resolved.matchedHostPool}`
+      orca.log(`inbox.open failed for ${itemId}: ${errors.join('; ')} | ${diag}`)
+
+      if (item.environmentSelector && !resolved.id) {
+        return {
+          ok: false,
+          message: `远程主机「${item.hostName}」上的该工作区未在当前窗口列表匹配到，请从左侧栏打开或点 ⌄ 原地查看/回复`
+        }
+      }
+      const detail = errors.length > 0 ? errors.join('；') : '未在当前窗口匹配到该工作区'
+      return { ok: false, message: `无法跳转：${detail}` }
     }
 
     async function handleReadFull(itemId: string): Promise<{ content: string; source: string }> {

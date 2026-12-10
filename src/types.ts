@@ -42,6 +42,7 @@ export interface InboxItem {
   hostName: string
   hostOffline?: boolean
   environmentSelector?: string
+  remoteRuntimeId?: string | null
   /** Project / Worktree or Bot hierarchy */
   project: string
   worktreeName: string | null
@@ -194,6 +195,7 @@ export interface RawWorkspace {
   hostId: string
   hostName: string
   environmentSelector?: string
+  remoteRuntimeId?: string | null
   repo: string
   displayName: string
   branch: string | null
@@ -208,6 +210,7 @@ export interface RawBotChat {
   hostId: string
   hostName: string
   environmentSelector?: string
+  remoteRuntimeId?: string | null
   botId: string
   botName: string
   botPaused: boolean
@@ -224,6 +227,7 @@ export interface RawBotDecisionItem {
   hostId: string
   hostName: string
   environmentSelector?: string
+  remoteRuntimeId?: string | null
   botId: string
   botName: string
   uid: string

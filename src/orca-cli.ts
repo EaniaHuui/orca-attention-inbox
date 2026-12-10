@@ -77,6 +77,7 @@ export interface CliResult<T> {
   ok: boolean
   result?: T
   error?: string
+  runtimeId?: string
 }
 
 export async function runOrcaJson<T>(
@@ -100,6 +101,7 @@ export async function runOrcaJson<T>(
       ok?: boolean
       result?: T
       error?: { message?: string; code?: string }
+      _meta?: { runtimeId?: string }
     }
     if (parsed.ok === false) {
       return {
@@ -107,7 +109,7 @@ export async function runOrcaJson<T>(
         error: parsed.error?.message || parsed.error?.code || 'Orca CLI returned ok=false'
       }
     }
-    return { ok: true, result: parsed.result }
+    return { ok: true, result: parsed.result, runtimeId: parsed._meta?.runtimeId }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return { ok: false, error: message }
@@ -325,6 +327,9 @@ async function discoverSingleRuntime(
   const defaultHostId = envSelector ? `env:${envSelector}` : 'local'
   const defaultHostName =
     envDisplayName || localHostMap.get('local')?.name || '本机'
+  const remoteRuntimeId = envSelector
+    ? (wtRes.runtimeId ?? agentRes.runtimeId ?? botRes.runtimeId ?? null)
+    : null
 
   const resolveHostMeta = (rawHostId?: string | null): { hostId: string; hostName: string } => {
     if (envSelector) {
@@ -420,6 +425,7 @@ async function discoverSingleRuntime(
       hostId,
       hostName,
       environmentSelector: envSelector,
+      remoteRuntimeId,
       repo: wt.repo || wt.displayName || '未分组',
       displayName: wt.displayName || wt.repo || wtId,
       branch: cleanBranchName(wt.branch),
@@ -444,6 +450,7 @@ async function discoverSingleRuntime(
         hostId,
         hostName,
         environmentSelector: envSelector,
+        remoteRuntimeId,
         repo: ag.repo || ag.workspace || '未分组',
         displayName: ag.workspace || ag.repo || wtId,
         branch: null,
@@ -499,6 +506,7 @@ async function discoverSingleRuntime(
           hostId: defaultHostId,
           hostName: defaultHostName,
           environmentSelector: envSelector,
+          remoteRuntimeId,
           botId,
           botName,
           botPaused: bot.paused === true,
@@ -519,6 +527,7 @@ async function discoverSingleRuntime(
           hostId: defaultHostId,
           hostName: defaultHostName,
           environmentSelector: envSelector,
+          remoteRuntimeId,
           botId,
           botName,
           uid: item.uid,
@@ -713,9 +722,12 @@ export async function openBotChatTab(
   botName: string,
   chatId: string,
   environmentSelector?: string
-): Promise<CliResult<unknown>> {
+): Promise<CliResult<{ focused?: boolean }>> {
   const envFlags = environmentSelector ? ['--environment', environmentSelector] : []
-  return runOrcaJson(['bot', 'chats', 'open', chatId, '--bot', botName, '--focus', ...envFlags], 10_000)
+  return runOrcaJson<{ focused?: boolean }>(
+    ['bot', 'chats', 'open', chatId, '--bot', botName, '--focus', ...envFlags],
+    10_000
+  )
 }
 
 let cachedPluginKey: string | null = null

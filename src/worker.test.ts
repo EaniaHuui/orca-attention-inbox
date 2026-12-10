@@ -183,3 +183,199 @@ test('pinSidebar follows workspace switches even when workspaceId is omitted (e.
 
   await worker.deactivate()
 })
+
+test('inbox.open matches folder workspaces (project=null) and cross-host paired runtime workspaces by identity UUID suffix', async () => {
+  const { mockHost } = await import('orca/testing')
+  const openedIds: string[] = []
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'folder:work-uuid-1',
+            kind: 'folder',
+            name: 'Work',
+            project: null,
+            projectId: null,
+            path: '/Users/me/Work',
+            branch: null,
+            hostId: null
+          },
+          {
+            id: 'identity:wt2:runtime:rt-linux-99:ff-uuid-1234',
+            kind: 'worktree',
+            name: 'FollowFlow',
+            project: 'FollowFlow',
+            projectId: 'repo-ff',
+            path: '/home/linux/Projects/FollowFlow',
+            branch: 'main',
+            hostId: 'runtime:rt-linux-99'
+          }
+        ],
+        truncated: false
+      },
+      'workspace.open': (params: { workspaceId: string }) => {
+        openedIds.push(params.workspaceId)
+        return { opened: true }
+      }
+    }
+  })
+
+  const bundle: RawDiscoveryBundle = {
+    hosts: [
+      { id: 'local', name: 'Mac', kind: 'local', status: 'online' },
+      { id: 'env:linux-box', name: 'Linux', kind: 'environment', status: 'online', environmentSelector: 'linux-box' }
+    ],
+    workspaces: [
+      {
+        workspaceId: 'folder:other-or-stale',
+        hostId: 'local',
+        hostName: 'Mac',
+        repo: 'Work',
+        displayName: 'Work',
+        branch: null,
+        unread: true,
+        lastActivityAt: now - 30_000,
+        botName: null,
+        botHome: false,
+        agents: [
+          {
+            paneKey: 'p-work',
+            orcaSessionId: 's-work',
+            terminalId: null,
+            parentPaneKey: null,
+            state: 'done',
+            agentType: 'antigravity',
+            sessionKind: 'chat',
+            title: 'Folder Task',
+            prompt: 'check',
+            lastAssistantMessage: 'done',
+            updatedAt: now - 30_000,
+            stateStartedAt: now - 30_000
+          }
+        ]
+      },
+      {
+        workspaceId: 'repo-ff::/home/linux/Projects/FollowFlow',
+        identityKey: 'wt2:local:ff-uuid-1234',
+        path: '/home/linux/Projects/FollowFlow',
+        hostId: 'env:linux-box',
+        hostName: 'Linux',
+        environmentSelector: 'linux-box',
+        remoteRuntimeId: 'rt-linux-99',
+        repo: 'FollowFlow',
+        displayName: 'FollowFlow',
+        branch: 'main',
+        unread: true,
+        lastActivityAt: now - 20_000,
+        botName: null,
+        botHome: false,
+        agents: [
+          {
+            paneKey: 'p-ff',
+            orcaSessionId: 's-ff',
+            terminalId: null,
+            parentPaneKey: null,
+            state: 'done',
+            agentType: 'claude',
+            sessionKind: 'chat',
+            title: 'Remote FollowFlow Task',
+            prompt: 'run',
+            lastAssistantMessage: 'ok',
+            updatedAt: now - 20_000,
+            stateStartedAt: now - 20_000
+          }
+        ]
+      }
+    ],
+    botChats: [],
+    botDecisions: []
+  }
+
+  const mod = {
+    default: createWorkerActivator({
+      discover: async () => bundle,
+      openSidebar: async () => {},
+      now: () => now,
+      disableBackgroundTimers: true
+    })
+  }
+  const worker = await mountWorker(mod, { host })
+  await worker.request('inbox.snapshot', { refresh: true })
+
+  const r1 = await worker.request('inbox.open', { itemId: 'ws-agent:local:s-work' })
+  assert.equal(r1.ok, true)
+  const r2 = await worker.request('inbox.open', { itemId: 'ws-agent:env:linux-box:s-ff' })
+  assert.equal(r2.ok, true)
+  assert.deepEqual(openedIds, ['folder:work-uuid-1', 'identity:wt2:runtime:rt-linux-99:ff-uuid-1234'])
+  await worker.deactivate()
+})
+
+test('inbox.open does NOT falsely succeed or archive when a paired remote workspace is missing from workspace.list', async () => {
+  const { mockHost } = await import('orca/testing')
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'identity:wt2:local:only-local',
+            kind: 'worktree',
+            name: 'local-app',
+            project: 'local-app',
+            projectId: 'r1',
+            path: '/Users/me/local-app',
+            branch: 'main',
+            hostId: 'local'
+          }
+        ],
+        truncated: false
+      }
+    }
+  })
+
+  const bundle: RawDiscoveryBundle = {
+    hosts: [
+      { id: 'local', name: 'Mac', kind: 'local', status: 'online' },
+      { id: 'env:linux-box', name: 'Linux', kind: 'environment', status: 'online', environmentSelector: 'linux-box' }
+    ],
+    workspaces: [],
+    botChats: [
+      {
+        hostId: 'env:linux-box',
+        hostName: 'Linux',
+        environmentSelector: 'linux-box',
+        remoteRuntimeId: 'rt-linux-99',
+        botId: 'b1',
+        botName: 'RemoteBot',
+        botPaused: false,
+        chatId: 'c1',
+        title: 'Home',
+        home: true,
+        closed: false,
+        lastActivityAt: now - 10_000,
+        lastAsked: 'hi',
+        lastSaid: 'hello'
+      }
+    ],
+    botDecisions: []
+  }
+
+  const mod = {
+    default: createWorkerActivator({
+      discover: async () => bundle,
+      openBotChat: async () => ({ ok: true, result: { focused: false } }),
+      activateWorktree: async () => ({ ok: true }),
+      openSidebar: async () => {},
+      now: () => now,
+      disableBackgroundTimers: true
+    })
+  }
+  const worker = await mountWorker(mod, { host })
+  await worker.request('inbox.snapshot', { refresh: true })
+
+  const res = await worker.request('inbox.open', { itemId: 'bot-chat:env:linux-box:RemoteBot:c1' })
+  assert.equal(res.ok, false)
+  const after = await worker.request('inbox.snapshot', { refresh: false })
+  assert.equal(after.counts.review, 1)
+  await worker.deactivate()
+})

@@ -220,6 +220,7 @@ export function reconcileInbox(params: {
     hostId: string
     hostName: string
     environmentSelector?: string
+    remoteRuntimeId?: string | null
     project: string
     worktreeName: string | null
     branch: string | null
@@ -327,6 +328,7 @@ export function reconcileInbox(params: {
         hostId: ws.hostId,
         hostName: ws.hostName,
         environmentSelector: ws.environmentSelector,
+        remoteRuntimeId: ws.remoteRuntimeId ?? null,
         project: isBot ? `Bot · ${ws.botName}` : ws.repo,
         worktreeName: isBot ? null : ws.displayName,
         branch: ws.branch,
@@ -362,6 +364,7 @@ export function reconcileInbox(params: {
           hostId: ws.hostId,
           hostName: ws.hostName,
           environmentSelector: ws.environmentSelector,
+          remoteRuntimeId: ws.remoteRuntimeId ?? null,
           project: isBot ? `Bot · ${ws.botName}` : ws.repo,
           worktreeName: isBot ? null : ws.displayName,
           branch: ws.branch,
@@ -406,6 +409,7 @@ export function reconcileInbox(params: {
       hostId: bc.hostId,
       hostName: bc.hostName,
       environmentSelector: bc.environmentSelector,
+      remoteRuntimeId: bc.remoteRuntimeId ?? null,
       project: `Bot · ${bc.botName}`,
       worktreeName: null,
       branch: null,
@@ -443,6 +447,7 @@ export function reconcileInbox(params: {
       hostId: bd.hostId,
       hostName: bd.hostName,
       environmentSelector: bd.environmentSelector,
+      remoteRuntimeId: bd.remoteRuntimeId ?? null,
       project: `Bot · ${bd.botName}`,
       worktreeName: null,
       branch: null,
@@ -680,6 +685,7 @@ export function reconcileInbox(params: {
       hostName: c.hostName,
       hostOffline: offlineHostIds.has(c.hostId),
       environmentSelector: c.environmentSelector,
+      remoteRuntimeId: c.remoteRuntimeId ?? null,
       project: c.project,
       worktreeName: c.worktreeName,
       branch: c.branch,
